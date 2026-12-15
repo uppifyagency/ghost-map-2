@@ -3,6 +3,7 @@ import type { PlaceKey } from '../contract/ids';
 import type { Place, Review } from '../contract/model';
 import type { CountSource, Exporter, ExportSource } from '../contract/ports';
 import type { ExportCounts, ExportFile, ExportFormat } from '../contract/protocol';
+import { contactsFor } from '../email/contacts';
 import { backupText } from './backup';
 import { csvDocument, escapeCsv, isoOrEmpty, phoneCell, excelText } from './cells';
 import { COLUMNS, cidOf, placesCsvRows } from './places-csv';
@@ -53,7 +54,12 @@ function emailsMd(places: readonly Place[], now: number): ExportFile {
 
 function placesJson(places: readonly Place[], now: number): ExportFile {
   const { included, outOfRadius } = split(places);
-  const rows = included.map((p) => ({ ...p, emails: selection.emailsOf(p), pec: selection.pecOf(p) }));
+  const rows = included.map((p) => {
+    const emails = selection.emailsOf(p);
+    const pec = selection.pecOf(p);
+    const sources = new Map(p.emailContacts?.map((c) => [c.address, c.sourceUrl]));
+    return { ...p, emails, pec, emailContacts: contactsFor(emails, pec, sources) };
+  });
   const text = JSON.stringify({ exportedAt: new Date(now).toISOString(), count: rows.length, outOfRadius, places: rows }, null, 2);
   return { fileName: `ghost_map_export_${now}.json`, mime: 'application/json', text, rows: rows.length, outOfRadius };
 }
@@ -83,7 +89,7 @@ function failedCsv(places: readonly Place[], now: number): ExportFile {
   const rows = included.flatMap((p) => {
     const f = failureOf(p);
     if (f === null) return [];
-    return [[escapeCsv(p.title), escapeCsv(p.website), phoneCell(p.phone), escapeCsv(f.category), escapeCsv(f.reason), escapeCsv(p.googleMapsUrl)]];
+    return [[escapeCsv(p.title), escapeCsv(p.website), phoneCell(p.phone, p.countryCode), escapeCsv(f.category), escapeCsv(f.reason), escapeCsv(p.googleMapsUrl)]];
   });
   const text = csvDocument(['Business Name', 'Website', 'Phone', 'Category', 'Error Reason', 'Google Maps URL'], rows);
   return { fileName: `ghost_map_failed_${day(now)}.csv`, mime: CSV_MIME, text, rows: rows.length, outOfRadius };

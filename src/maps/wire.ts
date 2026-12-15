@@ -37,18 +37,15 @@ export const isMapsUrl = (url: string): boolean => {
 
 // ---- MAIN world <-> isolated world ----------------------------------------------
 
-/** Marks our window messages. Checked together with `event.source === window`. */
-export const BRIDGE_MARK = '__gm2_maps_bridge_v1';
+export const BRIDGE_MARK = '__gm2_maps_bridge_v2';
+export type ToMain = { readonly interval: number | null };
+export type ToIsolated = { readonly interval: number; readonly text: string };
 
-export type ToMain = { readonly [BRIDGE_MARK]: 1; readonly to: 'main'; readonly watch: boolean };
-/** A search body the page loaded, or the search payload of its initial state. */
-export type ToIsolated = { readonly [BRIDGE_MARK]: 1; readonly to: 'isolated'; readonly text: string };
-
-const marked = (d: unknown): d is { readonly [BRIDGE_MARK]: 1; readonly to: unknown } =>
-  typeof d === 'object' && d !== null && BRIDGE_MARK in d && d[BRIDGE_MARK] === 1 && 'to' in d;
-
-export const isToMain = (d: unknown): d is ToMain => marked(d) && d.to === 'main' && 'watch' in d && typeof d.watch === 'boolean';
-export const isToIsolated = (d: unknown): d is ToIsolated => marked(d) && d.to === 'isolated' && 'text' in d && typeof d.text === 'string';
+export const isToMain = (d: unknown): d is ToMain =>
+  typeof d === 'object' && d !== null && 'interval' in d &&
+  (d.interval === null || (typeof d.interval === 'number' && Number.isSafeInteger(d.interval) && d.interval > 0));
+export const isToIsolated = (d: unknown): d is ToIsolated =>
+  isToMain(d) && d.interval !== null && 'text' in d && typeof d.text === 'string';
 
 /** `/search?tbm=map` on the Maps origin: the page's own list requests. */
 export function isSearchUrl(url: string, base: string): boolean {

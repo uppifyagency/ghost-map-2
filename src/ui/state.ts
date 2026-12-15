@@ -11,6 +11,7 @@ export type Sheet =
   | { readonly kind: 'email' }
   | { readonly kind: 'reviews' }
   | { readonly kind: 'import' }
+  | { readonly kind: 'library' }
   | { readonly kind: 'export' }
   | { readonly kind: 'stop'; readonly runId: RunId }
   | { readonly kind: 'cleanup' }

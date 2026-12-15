@@ -19,6 +19,7 @@ export type Watch = { readonly epoch: Epoch; readonly runId: RunId };
  */
 export class Outbox {
   private batches: (readonly PlacePatch[])[] = [];
+  private owner: Watch | null = null;
   private sending = false;
 
   constructor(
@@ -38,10 +39,16 @@ export class Outbox {
 
   /** Sends what waits, in order. Stops at the first refusal and keeps that batch and the rest. */
   async flush(watch: Watch | null): Promise<void> {
+    if (watch === null || (this.owner !== null && (this.owner.epoch !== watch.epoch || this.owner.runId !== watch.runId))) {
+      this.batches = [];
+      this.sending = false;
+    }
+    this.owner = watch;
     if (watch === null || this.sending) return;
+    const queue = this.batches;
     this.sending = true;
     try {
-      while (this.batches.length > 0) {
+      while (queue === this.batches && queue.length > 0) {
         const batch = this.batches[0];
         if (batch === undefined) break;
         let accepted = false;
@@ -50,11 +57,11 @@ export class Outbox {
         } catch {
           accepted = false;
         }
-        if (!accepted) return;
-        this.batches.shift();
+        if (!accepted || queue !== this.batches) return;
+        if (queue[0] === batch) queue.shift();
       }
     } finally {
-      this.sending = false;
+      if (queue === this.batches) this.sending = false;
     }
   }
 }

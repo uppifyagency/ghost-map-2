@@ -173,12 +173,12 @@ describe('a ledger written by version 1', () => {
     expect((await h.live().ledger.place(key(7)))?.stamp).toEqual({ runId: 'r-old', shape: circle });
   });
 
-  it('settings saved before the Maps language and country read back as Italian, the rest kept', async () => {
+  it('legacy settings default to English UI and Italian Maps, keeping saved values', async () => {
     const factory = new IDBFactory();
     const old = { email: { requestsPerMinute: 12, concurrency: 2, timeoutMs: 9_000 }, maps: { minGapMs: 3_000, concurrency: 2 }, reviews: { perPlace: 7, collectAuthorName: true } };
     await seedV1(factory, 'old-settings', { settings: old });
     const ledger = await Ledger.open('old-settings', factory, IDBKeyRange);
-    const expected = { ...old, maps: { minGapMs: 3_000, concurrency: 2, language: 'it', country: 'it' } };
+    const expected = { ...old, uiLanguage: 'en', maps: { minGapMs: 3_000, concurrency: 2, language: 'it', country: 'it' } };
     expect(await ledger.settings()).toEqual(expected);
     expect((await ledger.snapshotRows(0)).settings).toEqual(expected);
     ledger.close();

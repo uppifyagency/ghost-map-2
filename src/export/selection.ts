@@ -1,3 +1,4 @@
+import type { LibraryFilter } from '../contract/library';
 // The one rule for what leaves the extension.
 import type { AreaShape, LatLon, Place } from '../contract/model';
 import type { Selection } from '../contract/ports';
@@ -88,3 +89,18 @@ export const selection: ExportSelection = {
     return finalize(all.filter((e) => !isBlacklistedDomain(e.toLowerCase().split('@')[1] ?? '')));
   },
 };
+
+/** Narrow the archive before applying the common export rules. */
+export function libraryMatches(filter: LibraryFilter): (place: Place) => boolean {
+  const tokens = filter.query.toLowerCase().trim().split(/\s+/).filter(Boolean);
+  return (p) => {
+    if (filter.source !== 'all' && p.source !== filter.source) return false;
+    if ((filter.phone && !p.phone) || (filter.website && !p.website) || (filter.reviews && !p.reviewsFetched)) return false;
+    if (filter.email !== 'all' && (selection.emailsOf(p).length > 0) !== (filter.email === 'with')) return false;
+    if (!tokens.length) return true;
+    const text = [p.key, p.title, p.category, p.address, p.addressFormatted, p.city, p.province, p.postcode,
+      p.countryCode, p.phone, p.website, p.websiteDomain, ...selection.emailsOf(p), ...selection.pecOf(p)]
+      .join(' ').toLowerCase();
+    return tokens.every(token => text.includes(token));
+  };
+}

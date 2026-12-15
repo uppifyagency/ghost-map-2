@@ -1,11 +1,14 @@
 // The area search form, used inline on the first run and in the "Search an area" sheet.
+import { useLanguage, errorText } from './i18n';
+import { formatFor } from './format';
 import { Icon } from './icons';
-import { count } from './format';
 import { checkArea, parseKeywords, type AreaDraft } from './forms';
 
 export type AreaForm = { readonly draft: AreaDraft; readonly tried: boolean; readonly error: string | null };
 
 export function AreaFields({ form, onChange, onSubmit }: { readonly form: AreaForm; readonly onChange: (f: AreaForm) => void; readonly onSubmit: () => void }) {
+  const language = useLanguage();
+  const { tr, it, count } = formatFor(language);
   const check = checkArea(form.draft);
   const set = (patch: Partial<AreaDraft>): void => onChange({ ...form, draft: { ...form.draft, ...patch }, error: null });
   const showErrors = form.tried && check.errors.length > 0;
@@ -18,20 +21,20 @@ export function AreaFields({ form, onChange, onSubmit }: { readonly form: AreaFo
         onSubmit();
       }}
     >
-      <label for="area-where">Where</label>
+      <label for="area-where">{tr('Where')}</label>
       <div class="input-ic">
         <Icon name="pin" />
         <input
           id="area-where"
           class="text"
           value={form.draft.where}
-          placeholder="A town or city, e.g. Modena"
+          placeholder={tr('A town or city, e.g. Modena')}
           autocomplete="off"
           spellcheck={false}
           onInput={(e) => set({ where: e.currentTarget.value })}
         />
       </div>
-      <label for="area-radius">Radius</label>
+      <label for="area-radius">{tr('Radius')}</label>
       <div class="input-unit">
         <input
           id="area-radius"
@@ -48,25 +51,25 @@ export function AreaFields({ form, onChange, onSubmit }: { readonly form: AreaFo
         <span aria-hidden="true">km</span>
       </div>
       <p id="area-radius-help" class="help">
-        Only places inside the circle are kept in exports. To cover a whole town, use a larger radius.
+        {tr('Only places inside the circle are kept in exports. To cover a whole town, use a larger radius.')}
       </p>
-      <label for="area-keywords">What to search, one per line</label>
+      <label for="area-keywords">{tr('What to search, one per line')}</label>
       <textarea
         id="area-keywords"
         class="text"
         rows={3}
         value={form.draft.keywords}
-        placeholder={'idraulico\nelettricista'}
+        placeholder={it ? 'idraulico\nelettricista' : 'plumber\nelectrician'}
         onInput={(e) => set({ keywords: e.currentTarget.value })}
       />
       <p class="estimate" aria-live="polite">
         <Icon name="hex" />
         {check.plan === null ? (
-          <span>{parseKeywords(form.draft.keywords).length === 0 ? 'Add at least one keyword to see the plan.' : 'Enter a radius in km to see the plan.'}</span>
+          <span>{parseKeywords(form.draft.keywords).length === 0 ? tr('Add at least one keyword to see the plan.') : tr('Enter a radius in km to see the plan.')}</span>
         ) : (
           <span>
-            <b>{count(check.plan.cells)}</b> cells × <b>{count(check.plan.keywords)}</b> {check.plan.keywords === 1 ? 'keyword' : 'keywords'} ={' '}
-            <b>{count(check.plan.searches)}</b> searches. An estimate: a busy cell is split and searched again.
+            <b>{count(check.plan.cells)}</b> {it ? check.plan.cells === 1 ? 'cella' : 'celle' : 'cells'} × <b>{count(check.plan.keywords)}</b> {check.plan.keywords === 1 ? tr('keyword') : tr('keywords')} ={' '}
+            <b>{count(check.plan.searches)}</b> {it ? `${check.plan.searches === 1 ? 'ricerca' : 'ricerche'}. È una stima. Le celle affollate vengono suddivise ed esplorate di nuovo.` : 'searches. An estimate: a busy cell is split and searched again.'}
           </span>
         )}
       </p>
@@ -75,7 +78,7 @@ export function AreaFields({ form, onChange, onSubmit }: { readonly form: AreaFo
           {(form.error !== null ? [form.error] : check.errors).map((e) => (
             <li key={e}>
               <Icon name="alert" />
-              {e}
+              {errorText(e, language)}
             </li>
           ))}
         </ul>

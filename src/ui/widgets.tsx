@@ -1,9 +1,10 @@
 // Small pieces every page uses.
+import { useLanguage } from './i18n';
+import { formatFor } from './format';
 import type { ComponentChildren } from 'preact';
 import { useEffect, useRef } from 'preact/hooks';
 import { Icon, type IconName } from './icons';
-import { count } from './format';
-import { TRUTH_LOOK, type Tally, type Truth } from './truth';
+import { truthFor, type Tally, type Truth } from './truth';
 
 type ButtonKind = 'plain' | 'tinted' | 'glassy' | 'quiet' | 'danger' | 'danger-fill' | 'link' | 'row';
 
@@ -49,6 +50,8 @@ export function Button(props: {
 
 /** A number that moves when it changes: a short rise, never a count-up that hides the real value. */
 export function Num({ value, class: cls }: { readonly value: number; readonly class?: string }) {
+  const language = useLanguage();
+  const { count } = formatFor(language);
   const prev = useRef<number | null>(null);
   const bumped = useRef<{ value: number; dir: 'up' | 'down' } | null>(null);
   if (prev.current !== null && prev.current !== value) bumped.current = { value, dir: value > prev.current ? 'up' : 'down' };
@@ -62,6 +65,8 @@ export function Num({ value, class: cls }: { readonly value: number; readonly cl
 }
 
 export function Pill({ truth }: { readonly truth: Truth }) {
+  const language = useLanguage();
+  const { TRUTH_LOOK } = truthFor(language);
   const look = TRUTH_LOOK[truth.tag];
   return (
     <span class={`pill t-${look.tone}`} key={truth.tag}>
@@ -73,8 +78,10 @@ export function Pill({ truth }: { readonly truth: Truth }) {
 
 /** Done, failed and in flight side by side. A failure never counts as progress. */
 export function TallyBar({ tally, unit }: { readonly tally: Tally; readonly unit: string }) {
+  const language = useLanguage();
+  const { it, count } = formatFor(language);
   const pc = (x: number): string => `${tally.total > 0 ? (x / tally.total) * 100 : 0}%`;
-  const text = `${count(tally.done)} done, ${count(tally.failed)} gave nothing, ${count(tally.leased)} in progress, ${count(tally.pending)} waiting (${unit})`;
+  const text = it ? `${unit}: ${count(tally.done)} con esito positivo, ${count(tally.failed)} senza risultati, ${count(tally.leased)} in corso, ${count(tally.pending)} in attesa` : `${count(tally.done)} done, ${count(tally.failed)} gave nothing, ${count(tally.leased)} in progress, ${count(tally.pending)} waiting (${unit})`;
   return (
     <div class="stack" role="img" aria-label={text}>
       <span class="sd" style={{ width: pc(tally.done) }} />

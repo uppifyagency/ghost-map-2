@@ -1,0 +1,23 @@
+# Ghost Map 2 release notes
+
+[Italiano](../README.md) · [User guide](USAGE.md) · [Development](DEVELOPMENT.md) · [Privacy](PRIVACY.md) · [Informativa italiana](PRIVACY.it.md)
+
+## 0.2.0
+
+[ZIP](https://github.com/uppifyagency/ghost-map-2/releases/download/v0.2.0/ghost-map-2-v0.2.0.zip) · [SHA-256](https://github.com/uppifyagency/ghost-map-2/releases/download/v0.2.0/ghost-map-2-v0.2.0.zip.sha256) · [MP4 demo](https://github.com/uppifyagency/ghost-map-2/releases/download/v0.2.0/demo.mp4)
+
+### Browse saved results
+
+- Switch the panel between English and Italian independently of Maps language and country.
+- Search saved places, combine filters and preview export counts across all matching pages. Revisit tracked area searches with current listing details.
+- Explore the filtered set on a local geographic grid. Inspect grouped markers and records without coordinates.
+- See website check outcomes, address classification, source pages when available and export eligibility. Places JSON includes metadata for selected contacts.
+
+### Update existing data
+
+- Review history can continue past known reviews. The limit includes previously saved reviews. Incremental downloads still stop at the first known review.
+- Refresh Maps details across the library. **Back up before refreshing.** A website domain change clears contact and tax data from the previous site.
+- CSV phone formatting uses the listing country for supported Italian, German, Spanish and US numbers. JSON retains the saved phone.
+- Full backups retain contact metadata when available and include places outside the export area. Older backups may lack source pages. Restoring places and reviews does not recreate search history.
+
+For an unpacked installation, stop active work, save a backup, replace the files in the same folder and reload the extension in Chrome.

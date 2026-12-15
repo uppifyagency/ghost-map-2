@@ -69,21 +69,45 @@ export function chooseResult(results: unknown): Result | null {
   return read.find(usableCenter) ?? read[0] ?? null;
 }
 
+const MIN_GAP_MS = 1_000;
+
 export function geocoder(fetchText: FetchText): (query: string) => Promise<Geocoded | null> {
+  const pending = new Map<string, Promise<Geocoded | null>>();
+  let tail = Promise.resolve();
+  // One instance per profile worker. A fresh worker also observes a full
+  // quiet second, even if its predecessor died immediately after dispatch.
+  let next = performance.now() + MIN_GAP_MS;
+
+  async function lookup(q: string): Promise<Geocoded | null> {
+    while (performance.now() < next) {
+      await new Promise((resolve) => setTimeout(resolve, Math.ceil(next - performance.now())));
+    }
+    try {
+      const body = await fetchText(nominatimUrl(q), AbortSignal.timeout(TIMEOUT_MS));
+      if (body === null) return null;
+      const chosen = chooseResult(JSON.parse(body));
+      return chosen === null ? null : { center: { lat: chosen.lat, lon: chosen.lon }, label: chosen.label };
+    } catch {
+      return null;
+    } finally {
+      next = performance.now() + MIN_GAP_MS;
+    }
+  }
+
   return async (query) => {
-    const q = query.trim();
+    const q = query.trim().replace(/\s+/g, ' ');
     if (q === '') return null;
     const direct = parseLatLon(q);
     if (direct !== null) return { center: direct, label: `${direct.lat}, ${direct.lon}` };
-    const body = await fetchText(nominatimUrl(q), AbortSignal.timeout(TIMEOUT_MS)).catch(() => null);
-    if (body === null) return null;
-    let json: unknown;
-    try {
-      json = JSON.parse(body);
-    } catch {
-      return null;
-    }
-    const chosen = chooseResult(json);
-    return chosen === null ? null : { center: { lat: chosen.lat, lon: chosen.lon }, label: chosen.label };
+    const key = q.toLowerCase();
+    const existing = pending.get(key);
+    if (existing) return existing;
+    const result = tail.then(() => lookup(q));
+    pending.set(key, result);
+    tail = result.then((value) => {
+      if (value === null) pending.delete(key);
+      else setTimeout(() => pending.delete(key), 60_000);
+    });
+    return result;
   };
 }

@@ -35,8 +35,37 @@ const INLINE = new Set(['span', 'b', 'strong', 'em', 'i', 'u', 'small', 'font', 
 const RAW_TEXT = new Set(['script', 'style', 'textarea', 'title']);
 const FORM_FIELD = new Set(['input', 'textarea', 'select', 'option', 'button']);
 
-const holdsAddress = (tag: string, attr: string): boolean =>
-  (attr.startsWith('data-') && attr !== 'data-cfemail') || attr === 'content' || attr === 'title' || (attr === 'value' && !FORM_FIELD.has(tag));
+function addressAttribute(tag: string, attr: string, value: string): string | null {
+  if (FORM_FIELD.has(tag) || value.length > 65_536) return null;
+  if (attr.startsWith('data-')) {
+    if (attr === 'data-cfemail' || attr.includes('placeholder')) return null;
+    // Encoded widget settings are text. Never evaluate them or walk a JSON tree.
+    if (/%40|^%(?:7b|5b)/i.test(value)) {
+      try {
+        value = decodeURIComponent(value);
+      } catch {
+        return null;
+      }
+    }
+    value = value.replace(/\\u0040/gi, '@').replace(/\\u002e/gi, '.');
+  } else if (attr !== 'content' && attr !== 'title' && attr !== 'value') {
+    return null;
+  }
+  // An opaque blob before an address must not trigger unbounded local-part scans.
+  return value.includes('@') ? value.replace(/[a-z0-9._%+-]{255,}/gi, ' ') : null;
+}
+
+function tagEnd(html: string, start: number): number {
+  let quote = '';
+  for (let i = start; i < html.length; i++) {
+    const ch = html.charAt(i);
+    if (quote) {
+      if (ch === quote) quote = '';
+    } else if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === '>') return i;
+  }
+  return -1;
+}
 
 /**
  * A script body as a reader would see its strings: `\u0040` and `\x40` escapes, `\/`, entities
@@ -112,21 +141,20 @@ export function readHtml(input: string): HtmlFacts {
       i = end === -1 ? html.length : end + 3;
       continue;
     }
-    const gt = html.indexOf('>', lt + 1);
-    if (gt === -1) {
-      text.push(decodeEntities(html.slice(lt)));
-      break;
-    }
-    const tag = /^<\s*(\/?)\s*([a-zA-Z][a-zA-Z0-9-]*)/.exec(html.slice(lt, Math.min(gt + 1, lt + 64)));
+    const tag = /^<(\/?)([a-zA-Z][a-zA-Z0-9-]*)/.exec(html.slice(lt, lt + 64));
     if (tag === null) {
       // `<` that opens no tag (`a < b`, `<!doctype>`, `<?xml`): keep text, skip declarations.
-      if (html[lt + 1] === '!' || html[lt + 1] === '?') i = gt + 1;
-      else {
+      if (html[lt + 1] === '!' || html[lt + 1] === '?') {
+        const end = html.indexOf('>', lt + 1);
+        i = end === -1 ? html.length : end + 1;
+      } else {
         text.push('<');
         i = lt + 1;
       }
       continue;
     }
+    const gt = tagEnd(html, lt + tag[0].length);
+    if (gt === -1) break;
     const closing = tag[1] === '/';
     const name = (tag[2] ?? '').toLowerCase();
     i = gt + 1;
@@ -140,7 +168,10 @@ export function readHtml(input: string): HtmlFacts {
     const attrs = readAttrs(html.slice(lt + tag[0].length, gt));
     const cf = attrs.get('data-cfemail');
     if (cf) cfemail.push(cf);
-    for (const [attr, value] of attrs) if (value.includes('@') && holdsAddress(name, attr)) attrValues.push(value);
+    for (const [attr, value] of attrs) {
+      const address = addressAttribute(name, attr, value);
+      if (address !== null) attrValues.push(address);
+    }
 
     if (name === 'html') {
       lang ??= attrs.get('lang')?.trim().toLowerCase() || null;

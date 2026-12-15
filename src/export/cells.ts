@@ -1,6 +1,4 @@
-// CSV cell encoding, ported byte for byte from Ghost Map Pro (lib/utils.js escapeCsv,
-// lib/phone-normalizer.js) so the owner's downstream scripts read the same cells.
-
+// CSV cell encoding for spreadsheets.
 const FORMULA_PREFIXES = ['=', '+', '-', '@', '\t', '\r', '\n', '|', '%', '!', '^'] as const;
 const DDE_PATTERNS = [/^cmd\|/i, /^powershell\|/i, /^MSEXCEL\|/i, /^\+\s*cmd/i, /^=\s*cmd/i] as const;
 
@@ -25,23 +23,32 @@ export function excelText(value: string | null | undefined): string {
   return `"=""${s.replace(/"/g, '""')}"""`;
 }
 
-/** Italian-first phone normalization, the same rules as the old exporter (country IT). */
-export function normalizePhone(phone: string): string {
+/** Only infer a national prefix from the business country, never the search locale. */
+export function normalizePhone(phone: string, countryCode: string | null = null): string {
   const s = phone.trim();
-  if (s.startsWith('+')) return s;
-  const digits = s.replace(/[\s.\-()]/g, '');
-  if (/^3\d{9}$/.test(digits)) return `+39${digits}`;
-  if (/^0[67]\d{8}$/.test(digits)) return `+39 ${digits.slice(0, 2)} ${digits.slice(2)}`;
-  if (/^01[567]\d{7,9}$/.test(digits)) return `+49${digits.slice(1)}`;
-  if (/^[67]\d{8}$/.test(digits)) return `+34${digits}`;
-  if (/^07\d{9}$/.test(digits)) return `+44${digits.slice(1)}`;
+  if (s.length > 32 || !/^(?:\(\d+\)[ .-]?)?\d+(?:[ .-]\d+)*$/.test(s)) return s;
+  const digits = s.replace(/[ .()\-]/g, '');
+  switch (countryCode?.trim().toUpperCase()) {
+    case 'IT':
+      if (/^(?:0[1-9]\d{7,8}|3\d{9})$/.test(digits)) return `+39${digits}`;
+      break;
+    case 'DE':
+      if (/^0(?:1[567]\d{8,9}|[2-9]\d{6,10})$/.test(digits)) return `+49${digits.slice(1)}`;
+      break;
+    case 'ES':
+      if (/^[6789]\d{8}$/.test(digits)) return `+34${digits}`;
+      break;
+    case 'US':
+      if (/^1?[2-9]\d{2}[2-9]\d{6}$/.test(digits)) return `+1${digits.slice(-10)}`;
+      break;
+  }
   return s;
 }
 
-export const phoneCell = (phone: string | null): string => {
+export const phoneCell = (phone: string | null, countryCode: string | null): string => {
   if (!phone) return '';
-  const normalized = normalizePhone(phone);
-  return normalized ? `"=""${normalized.replace(/"/g, '""')}"""` : '';
+  const value = normalizePhone(phone, countryCode);
+  return excelText(value.replaceAll('"', '""'));
 };
 
 export const isoOrEmpty = (ms: number | null): string => (ms === null ? '' : new Date(ms).toISOString());

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { chooseResult, geocoder, nominatimUrl, parseLatLon } from './geocode';
 
 // Nominatim rows as ghost-map-pro tests/run-area-search-geocode-node.mjs records them.
@@ -47,4 +47,34 @@ describe('geocoder', () => {
     expect(await geocoder(serving('<html>').fetchText)('Modena')).toBeNull();
     expect(await geocoder(async () => Promise.reject(new Error('offline')))('Modena')).toBeNull();
   });
+});
+
+it('paces even after a failure, shares pending names and expires successful lookups', async () => {
+  vi.useFakeTimers();
+  try {
+    const calls: number[] = [];
+    const lookup = geocoder(async () => {
+      calls.push(performance.now());
+      if (calls.length === 1) throw new Error('offline');
+      return '[{"lat":"1","lon":"2","display_name":"Fixture"}]';
+    });
+    const first = lookup('Test Town');
+    const same = lookup(' test  TOWN ');
+    const other = lookup('Other');
+    expect(await lookup('3,4')).toEqual({ center: { lat: 3, lon: 4 }, label: '3, 4' });
+    await vi.advanceTimersByTimeAsync(999);
+    expect(calls).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1001);
+    expect(await Promise.all([first, same])).toEqual([null, null]);
+    expect(await lookup('other')).toEqual(await other);
+    const retry = lookup('Test Town');
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(await retry).toMatchObject({ label: 'Fixture' });
+    expect(calls).toEqual([1000, 2000, 3000]);
+    await vi.advanceTimersByTimeAsync(60000);
+    await lookup('other');
+    expect(calls).toHaveLength(4);
+  } finally {
+    vi.useRealTimers();
+  }
 });

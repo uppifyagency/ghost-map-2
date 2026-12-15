@@ -1,11 +1,11 @@
 // What every view can reach: the snapshot on screen, the clock, and the ways to act.
 import { createContext } from 'preact';
 import { useContext } from 'preact/hooks';
-import type { Command, ReplyOf, Snapshot } from '../contract';
+import type { Command, ReplyOf, Snapshot, UiLanguage } from '../contract';
 import type { Sheet } from './state';
 import type { Action } from './truth';
 
-export type Notice = { readonly text: string; readonly tone: 'ok' | 'error' };
+export type Notice = { readonly text: (language: UiLanguage) => string; readonly tone: 'ok' | 'error' };
 
 export type Panel = {
   readonly snapshot: Snapshot;

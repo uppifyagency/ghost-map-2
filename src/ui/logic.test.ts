@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_SETTINGS, epoch, placeKeyFromImport, runId, type MapView, type RunView, type Snapshot } from '../contract';
+import { parseEnvelope } from '../shell/envelope';
 import { activeLabel, age, bytes, duration, eta, placesFoundLine } from './format';
 import { rectGrid, COVERING_SPACING_KM } from '../core/geo';
 import { validateConfig } from '../core/plan';
@@ -8,7 +9,7 @@ import { DEFAULT_DRAFT, checkArea, checkReviews, checkSettings, checkView, parse
 import { exportResultText } from './sheets';
 import { edgeAt, lensField } from './lens';
 import { isNewer, noticeIsNews } from './store';
-import { announcements, nextActions, primaryFor, runTruth } from './truth';
+import { announcements, displayedCoverage, nextActions, primaryFor, runTruth, saturatedLeaves } from './truth';
 
 const NOW = Date.parse('2026-12-14T16:20:00Z');
 
@@ -207,6 +208,33 @@ describe('what the panel says', () => {
       action: { kind: 'command', command: { type: 'open-maps-tab' } },
     });
   });
+  it('keeps partial coverage below 100 and only warns about unsplit saturated searches per keyword', () => {
+    const center = { lat: 0, lon: 0 };
+    const parent: RunView['cells'][number] = { cell: '0', keyword: 'x', center, state: 'done', outcome: 'saturated', yielded: 1 };
+    const rv = run({
+      coveragePct: 100,
+      missingCells: [{ cell: '0.1', keyword: 'x', center, outcome: 'not_visited' }],
+      cells: [parent, { ...parent, keyword: 'y' }, { ...parent, cell: '0.1', state: 'waiting', outcome: null }],
+    });
+    expect(displayedCoverage(rv)).toBe(99.9);
+    expect(displayedCoverage(run({ coveragePct: 99.8 }))).toBe(99.8);
+    expect(displayedCoverage(run({ coveragePct: 100 }))).toBe(100);
+    expect(saturatedLeaves(rv)).toBe(1);
+  });
+
+  it('offers an explicit retry after Stop only while no other area is live', () => {
+    const center = { lat: 0, lon: 0 };
+    const stopped = run({
+      run: { id: runId('a'), epoch: epoch(1), config: { kind: 'area', label: 'X', shape: { kind: 'circle', center, radiusKm: 5 }, spacingKm: 6.9, keywords: ['k'] }, status: 'stopped', createdAt: NOW - 120_000, endedAt: NOW - 60_000 },
+      missingCells: [{ cell: '1', keyword: 'k', center, outcome: 'not_visited' }],
+    });
+    const live = run({ run: { ...stopped.run, id: runId('b'), status: 'running', endedAt: null } });
+    expect(nextActions(snap({ runs: [stopped] }), NOW)).toContainEqual(expect.objectContaining({
+      action: { kind: 'command', command: { type: 'retry-missing-cells', runId: stopped.run.id } },
+    }));
+    expect(nextActions(snap({ runs: [live, stopped] }), NOW).map(a => a.id)).not.toContain('retry-a');
+  });
+
   it('does not offer to retry pages that changed shape', () => {
     const center = { lat: 0, lon: 0 };
     const area = run({
@@ -256,4 +284,14 @@ describe('lens', () => {
     expect(corner.nx).toBeLessThan(0);
     expect(corner.ny).toBeLessThan(0);
   });
+});
+
+it('sends explicit history and refresh scopes through the command boundary', () => {
+  const history = checkReviews({ perPlace: '80', scope: 'history' }).config;
+  expect(history).toEqual({ kind: 'reviews', perPlace: 80, scope: 'history' });
+  for (const config of [history, { kind: 'enrich', scope: 'refresh' }]) {
+    const envelope = { gm2: 1, command: { type: 'start-run', config } };
+    expect(parseEnvelope(envelope)).toEqual({ ok: true, envelope });
+  }
+  expect(parseEnvelope({ gm2: 1, command: { type: 'start-run', config: { kind: 'enrich', scope: 'history' } } }).ok).toBe(false);
 });

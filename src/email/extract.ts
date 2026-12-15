@@ -1,11 +1,13 @@
 // Everything one page tells us about the business, and how pages add up.
 import type { Social } from '../contract';
+import { sourceUrl } from './contacts';
 import { extractEmails } from './emailRules';
 import { readHtml, type Link } from './html';
 import { extractCodiceFiscale, extractPartitaIva } from './taxCodes';
 import { hostWithoutWww } from './url';
 
 export type PageFacts = {
+  readonly sources: ReadonlyMap<string, string | null>;
   readonly emails: readonly string[];
   readonly social: Social;
   readonly partitaIva: string | null;
@@ -50,8 +52,11 @@ export function socialFromLinks(links: readonly Link[], base: string): Social {
 export function readPage(html: string, url: string): PageFacts {
   const facts = readHtml(html);
   const taxText = `${facts.text} ${facts.meta.join(' ')}`;
+  const emails = extractEmails(facts);
+  const source = sourceUrl(url);
   return {
-    emails: extractEmails(facts),
+    emails,
+    sources: new Map(emails.map((address) => [address, source])),
     social: socialFromLinks(facts.links, url),
     partitaIva: extractPartitaIva(taxText),
     codiceFiscale: extractCodiceFiscale(taxText),
@@ -62,12 +67,17 @@ export function readPage(html: string, url: string): PageFacts {
 
 export type SiteFacts = Omit<PageFacts, 'links' | 'lang'>;
 
-export const NO_FACTS: SiteFacts = { emails: [], social: NO_SOCIAL, partitaIva: null, codiceFiscale: null };
+export const NO_FACTS: SiteFacts = { emails: [], sources: new Map(), social: NO_SOCIAL, partitaIva: null, codiceFiscale: null };
 
 /** Pages add up: new addresses join in page order, the first value found for a field stays. */
 export function addPage(site: SiteFacts, page: SiteFacts): SiteFacts {
+  const sources = new Map(site.sources);
+  for (const [address, url] of page.sources) {
+    if (!sources.get(address)) sources.set(address, url);
+  }
   return {
-    emails: [...new Set([...site.emails, ...page.emails])],
+    sources,
+    emails: [...sources.keys()],
     social: {
       facebook: site.social.facebook ?? page.social.facebook,
       instagram: site.social.instagram ?? page.social.instagram,

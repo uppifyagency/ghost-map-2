@@ -80,7 +80,18 @@ async function reviews(job: Job<'reviews'>, ctx: StepContext): Promise<Step> {
   );
   halt(ctx);
   if (!res.ok) return refused(res);
-  const kept = takeReviews(res.value, { room, knownId: known.newestReviewId });
+  const history = job.input.history === true;
+  const seen = new Set(job.historyProgress?.ids);
+  const page = res.value;
+  const reviews = history ? page.reviews.filter((r) => {
+    if (r.placeKey !== placeKey || seen.has(r.reviewId)) return false;
+    seen.add(r.reviewId);
+    return true;
+  }) : page.reviews;
+  const kept = takeReviews({ reviews, next: page.next }, { room, knownId: history ? null : known.newestReviewId });
+  if (history && kept.next !== null && job.historyProgress?.cursors.includes(kept.next)) {
+    return step('parse_error', { tag: 'fail', retryable: false }, { reviews: kept.reviews });
+  }
   const events: ActivityDraft[] = kept.reviews.length === 0 ? [] : [{ type: 'reviews-saved', title: known.title ?? placeKey, count: kept.reviews.length }];
   const next: StepNext = kept.next === null ? { tag: 'done' } : { tag: 'continue', cursor: kept.next };
   const outcome: Outcome = job.cursor === null && res.value.reviews.length === 0 ? 'empty' : 'ok';
