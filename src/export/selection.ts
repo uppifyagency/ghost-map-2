@@ -1,0 +1,90 @@
+// The one rule for what leaves the extension.
+import type { AreaShape, LatLon, Place } from '../contract/model';
+import type { Selection } from '../contract/ports';
+import { finalize, isBlacklistedDomain, isUsableAddress, rankEmails, splitRaw } from './emails';
+
+const EARTH_RADIUS_KM = 6371;
+const rad = (deg: number): number => (deg * Math.PI) / 180;
+
+export function haversineKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const dLat = rad(lat2 - lat1);
+  const dLon = rad(lon2 - lon1);
+  const a = Math.sin(dLat / 2) ** 2 + Math.cos(rad(lat1)) * Math.cos(rad(lat2)) * Math.sin(dLon / 2) ** 2;
+  return EARTH_RADIUS_KM * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+const isLat = (v: number | null): v is number => v !== null && Number.isFinite(v) && Math.abs(v) <= 90;
+const isLon = (v: number | null): v is number => v !== null && Number.isFinite(v) && Math.abs(v) <= 180;
+
+const isPoint = (p: LatLon): boolean => isLat(p.lat) && isLon(p.lon);
+
+const centerOf = (shape: AreaShape): LatLon => {
+  switch (shape.kind) {
+    case 'circle':
+      return shape.center;
+    case 'rect':
+      return { lat: (shape.bounds.south + shape.bounds.north) / 2, lon: (shape.bounds.west + shape.bounds.east) / 2 };
+  }
+};
+
+const whereFound = (place: Place): { readonly shape: AreaShape; readonly at: LatLon } | null => {
+  const s = place.stamp;
+  if (s === null || !isLat(place.latitude) || !isLon(place.longitude)) return null;
+  return { shape: s.shape, at: { lat: place.latitude, lon: place.longitude } };
+};
+
+/** Distance from the center of the area search that found the place, or null when it cannot be judged. */
+export function distanceFromCenterKm(place: Place): number | null {
+  const w = whereFound(place);
+  if (w === null) return null;
+  const c = centerOf(w.shape);
+  return isPoint(c) ? haversineKm(c.lat, c.lon, w.at.lat, w.at.lon) : null;
+}
+
+/** True outside the area of the search that found the place, false inside, null when it cannot be judged. */
+export function outsideArea(place: Place): boolean | null {
+  const w = whereFound(place);
+  if (w === null) return null;
+  switch (w.shape.kind) {
+    case 'circle': {
+      const { center, radiusKm } = w.shape;
+      if (!isPoint(center) || !Number.isFinite(radiusKm)) return null;
+      return haversineKm(center.lat, center.lon, w.at.lat, w.at.lon) > radiusKm;
+    }
+    case 'rect': {
+      const { south, west, north, east } = w.shape.bounds;
+      if (![south, west, north, east].every(Number.isFinite)) return null;
+      return w.at.lat < south || w.at.lat > north || w.at.lon < west || w.at.lon > east;
+    }
+  }
+}
+
+const siteDomain = (place: Place): string => {
+  if (place.websiteDomain) return place.websiteDomain;
+  try {
+    return place.website ? new URL(place.website).hostname : '';
+  } catch {
+    return '';
+  }
+};
+
+const ranked = (place: Place): { emails: string[]; pec: string[] } => rankEmails(splitRaw(place.emails), siteDomain(place));
+
+export type ExportSelection = Selection & {
+  /** Certified addresses for the PEC column: blacklist only, as a one-letter local part is valid there. */
+  pecOf(place: Place): readonly string[];
+};
+
+export const selection: ExportSelection = {
+  includes(place) {
+    return outsideArea(place) !== true;
+  },
+  emailsOf(place) {
+    return selection.includes(place) ? finalize(ranked(place).emails.filter(isUsableAddress)) : [];
+  },
+  pecOf(place) {
+    if (!selection.includes(place)) return [];
+    const all = [...ranked(place).pec, ...splitRaw(place.pec)];
+    return finalize(all.filter((e) => !isBlacklistedDomain(e.toLowerCase().split('@')[1] ?? '')));
+  },
+};

@@ -1,0 +1,29 @@
+{
+  "name": "ghost-map-2",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Chrome MV3 side panel extension: business leads and reviews from Google Maps, one durable job ledger.",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "verify": "npm run typecheck && npm test && npm run build && node scripts/package.mjs --from-dist --no-check",
+    "package": "node scripts/package.mjs",
+    "smoke": "node scripts/package.mjs --from-dist"
+  },
+  "dependencies": {
+    "preact": "11.3.0"
+  },
+  "devDependencies": {
+    "@types/chrome": "0.3.10",
+    "esbuild": "0.28.2",
+    "fake-indexeddb": "6.2.9",
+    "puppeteer-core": "26.1.0",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
+  }
+}

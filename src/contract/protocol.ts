@@ -1,0 +1,201 @@
+// What the panel, the content script and the CLI say to the worker, and what they get back.
+//
+// The panel holds no state of its own beyond unsaved form drafts. It sends a
+// Command, and it redraws from a Snapshot every time the worker says "changed".
+import type { Epoch, PlaceKey, RunId } from './ids';
+import type { Activity, Bounds, JobKind, LatLon, Outcome, PlacePatch, Run, RunConfig, Settings } from './model';
+
+// ---- Commands ----------------------------------------------------------------
+
+export type ExportFormat = 'places-csv' | 'emails-md' | 'places-json' | 'reviews-csv' | 'reviews-jsonl' | 'failed-csv' | 'backup-jsonl';
+
+export type Command =
+  | { readonly type: 'snapshot' }
+  | { readonly type: 'start-run'; readonly config: RunConfig }
+  | { readonly type: 'pause-run'; readonly runId: RunId }
+  | { readonly type: 'resume-run'; readonly runId: RunId }
+  | { readonly type: 'stop-run'; readonly runId: RunId }
+  /** Puts the failed and unvisited cells of an area run back in the queue, in the same run. */
+  | { readonly type: 'retry-missing-cells'; readonly runId: RunId }
+  /** Brings the Maps work tab to the front so the user can clear a consent wall or CAPTCHA. */
+  | { readonly type: 'open-maps-tab' }
+  /** Reads the map the user has open in a Google Maps tab, from the tab's URL and size. Sends no request. */
+  | { readonly type: 'read-map-view' }
+  /** Asked by the content script: should the page watch, and with which epoch does it stamp? */
+  | { readonly type: 'watch-state' }
+  | { readonly type: 'geocode'; readonly query: string }
+  | { readonly type: 'import-websites'; readonly fileName: string; readonly hosts: readonly string[] }
+  | { readonly type: 'export'; readonly format: ExportFormat }
+  | { readonly type: 'restore-backup'; readonly fileName: string; readonly text: string }
+  | { readonly type: 'save-settings'; readonly settings: Settings }
+  | { readonly type: 'cleanup'; readonly olderThanDays: number; readonly onlyWithEmail: boolean }
+  | { readonly type: 'delete-all' }
+  | { readonly type: 'factory-reset' }
+  /** From the content script while a manual run is on. Stamped with the epoch the page was told. */
+  | { readonly type: 'sightings'; readonly epoch: Epoch; readonly runId: RunId; readonly places: readonly PlacePatch[] };
+
+/** The rectangle a Google Maps tab shows, with what it was computed from. */
+export type MapView = {
+  readonly bounds: Bounds;
+  readonly center: LatLon;
+  readonly zoom: number;
+  readonly widthPx: number;
+  readonly heightPx: number;
+};
+
+/** A view, or why there is none. The panel owns the sentences. */
+export type MapViewReading =
+  | { readonly tag: 'view'; readonly view: MapView }
+  /** No tab on https://www.google.com/maps. */
+  | { readonly tag: 'no-maps-tab' }
+  /** The URL has no `@lat,lon,<zoom>z`: a page just opened, satellite (`...m`) or Street View. */
+  | { readonly tag: 'no-position' }
+  /** Chrome did not report the tab's width and height. */
+  | { readonly tag: 'no-size' }
+  /** The rectangle crosses the date line or goes past 85 degrees of latitude. */
+  | { readonly tag: 'out-of-range' };
+
+export type CommandError = {
+  readonly code: 'invalid' | 'stale_epoch' | 'not_found' | 'conflict' | 'busy' | 'internal';
+  readonly message: string;
+};
+
+export type Reply<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: CommandError };
+
+export type ExportFile = {
+  readonly fileName: string;
+  readonly mime: string;
+  readonly text: string;
+  readonly rows: number;
+  /** Rows the strict area filter left out. The panel says so. */
+  readonly outOfRadius: number;
+};
+
+export type CommandResult = {
+  snapshot: Snapshot;
+  'start-run': { runId: RunId };
+  'pause-run': { status: Run['status'] };
+  'resume-run': { status: Run['status'] };
+  'stop-run': { status: Run['status'] };
+  'retry-missing-cells': { requeued: number };
+  'open-maps-tab': { opened: boolean };
+  'read-map-view': MapViewReading;
+  'watch-state': { epoch: Epoch; runId: RunId | null };
+  geocode: { center: LatLon; label: string };
+  'import-websites': { added: number; duplicates: number; rejected: number };
+  export: ExportFile;
+  'restore-backup': { runId: RunId; declaredRows: number };
+  'save-settings': { settings: Settings };
+  cleanup: { removed: number };
+  'delete-all': { epoch: Epoch };
+  'factory-reset': { epoch: Epoch };
+  sightings: { accepted: number };
+};
+
+export type ReplyOf<C extends Command> = Reply<CommandResult[C['type']]>;
+
+// ---- Snapshot ----------------------------------------------------------------
+
+export type JobTally = {
+  readonly pending: number;
+  readonly leased: number;
+  readonly done: number;
+  readonly failed: number;
+  readonly retryable: number;
+};
+
+export type MissingCell = { readonly cell: string; readonly keyword: string; readonly center: LatLon; readonly outcome: Outcome | 'not_visited' };
+
+/** One cell of an area run, for the map. `working` means a job on it is leased right now. */
+export type CellView = {
+  readonly cell: string;
+  readonly keyword: string;
+  readonly center: LatLon;
+  readonly state: 'waiting' | 'working' | 'done' | 'retrying' | 'failed';
+  readonly outcome: Outcome | null;
+  readonly yielded: number;
+};
+
+/** What a job in flight is doing, as data the panel formats. `title` is null while the place has no name. */
+export type ActiveDetail =
+  | { readonly kind: 'cell'; readonly keyword: string; readonly cell: string }
+  | { readonly kind: 'place'; readonly placeKey: PlaceKey; readonly title: string | null }
+  | { readonly kind: 'reviews'; readonly placeKey: PlaceKey; readonly title: string | null }
+  | { readonly kind: 'site-email'; readonly placeKey: PlaceKey; readonly host: string; readonly title: string | null }
+  | { readonly kind: 'restore-batch'; readonly places: number; readonly reviews: number };
+
+/** A run with everything the panel shows about it. All numbers are read from the ledger, none is a counter. */
+export type RunView = {
+  readonly run: Run;
+  readonly jobs: Readonly<Partial<Record<JobKind, JobTally>>>;
+  /** Units saved by this run: places, reviews, emails. */
+  readonly yielded: number;
+  readonly outcomes: Readonly<Partial<Record<Outcome, number>>>;
+  /**
+   * Jobs in flight right now, for the "working on" list. `subject` is preformatted text.
+   * `detail` is always set by the worker; it is optional only so older snapshots still type-check.
+   */
+  readonly active: readonly { readonly kind: JobKind; readonly subject: string; readonly detail?: ActiveDetail }[];
+  /** Area runs only. */
+  readonly coveragePct: number | null;
+  readonly missingCells: readonly MissingCell[];
+  /** Area runs only, every planned cell including the children of a split. Empty for other kinds. */
+  readonly cells: readonly CellView[];
+  /** An estimate from the pace so far, or null when there is nothing to base it on. The panel labels it as an estimate. */
+  readonly etaMs: number | null;
+  /** Why the run stopped moving, in the order the panel should explain it. Empty while it works. */
+  readonly attention: readonly Outcome[];
+};
+
+export type Totals = {
+  readonly places: number;
+  readonly withPhone: number;
+  readonly withWebsite: number;
+  readonly withEmail: number;
+  readonly emailPending: number;
+  readonly emailFailed: number;
+  readonly emailRetryable: number;
+  readonly reviews: number;
+  readonly placesWithReviews: number;
+  /** What the exports would contain right now, after the strict area filter. Rows of places-csv. */
+  readonly exportablePlaces: number;
+  /** Rows of emails-md: distinct addresses, not places. Businesses with an email are `withEmail`. */
+  readonly exportableEmails: number;
+  readonly outOfRadius: number;
+  /**
+   * Rows each export would have right now, equal to `ExportFile.rows` of an export made now.
+   * Always set by the worker; optional only so older snapshots still type-check.
+   */
+  readonly exportRows?: ExportCounts;
+};
+
+/** Rows of each export format. */
+export type ExportCounts = Readonly<Record<ExportFormat, number>>;
+
+export type Snapshot = {
+  readonly epoch: Epoch;
+  /** Goes up on every committed change. The panel ignores a snapshot older than the one it shows. */
+  readonly seq: number;
+  readonly totals: Totals;
+  /** Runs that are running or paused, newest first, then the last finished run of each kind. */
+  readonly runs: readonly RunView[];
+  readonly activity: readonly Activity[];
+  readonly settings: Settings;
+  readonly storage: { readonly usedBytes: number; readonly quotaBytes: number };
+  readonly failures: readonly { readonly placeKey: PlaceKey; readonly title: string; readonly website: string | null; readonly phone: string | null; readonly outcome: Outcome; readonly retryable: boolean }[];
+};
+
+// ---- Change notice -------------------------------------------------------------
+
+/** Broadcast by the worker after a commit. It carries no data: the receiver asks for a snapshot. */
+export type Changed = { readonly type: 'changed'; readonly seq: number; readonly epoch: Epoch };
+
+/** Sent to the content script so the page knows whether to watch, and with which epoch to stamp. */
+export type WatchState = { readonly type: 'watch'; readonly epoch: Epoch; readonly runId: RunId | null };
+
+// ---- Transport ---------------------------------------------------------------------
+
+/** Every context sends `chrome.runtime.sendMessage({ gm2: 1, command })` and gets a Reply. */
+export type Envelope = { readonly gm2: 1; readonly command: Command };
+/** Every context may `chrome.runtime.connect({ name: PORT_NAME })` and is then sent `Changed` after each commit. */
+export const PORT_NAME = 'gm2';

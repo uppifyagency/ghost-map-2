@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 330" width="1080" height="330" role="img" aria-labelledby="title desc">
+<title id="title">Ghost Map 2</title>
+<desc id="desc">Una ricerca per area collega tre attività lungo le strade di una città illustrata.</desc>
+<defs>
+  <linearGradient id="sea" x2="1" y2=".3"><stop stop-color="#08152b"/><stop offset="1" stop-color="#112e55"/></linearGradient>
+  <linearGradient id="veil"><stop stop-color="#08152b"/><stop offset=".46" stop-color="#08152b"/><stop offset=".72" stop-color="#08152b" stop-opacity="0"/></linearGradient>
+  <pattern id="district" width="138" height="100" patternUnits="userSpaceOnUse" patternTransform="rotate(-22)">
+    <path d="M0 0H138V100H0Z M38 0V100M98 0V64H38M38 40H0M98 29H138" fill="none" stroke="#30527b" stroke-width="2"/>
+    <path d="M45 7H91V57H45Z M6 48H30V92H6Z" fill="#204168"/>
+  </pattern>
+  <clipPath id="frame"><rect width="1080" height="330" rx="26"/></clipPath>
+  <g id="mark"><circle r="13" fill="#0c2747" stroke="#6bf1ce" stroke-width="3"/><circle r="5" fill="#6bf1ce"/></g>
+  <style>
+    text{font-family:Arial,Helvetica,sans-serif}
+    @media(prefers-reduced-motion:no-preference){
+      .route{stroke-dasharray:620;animation:draw 7s ease-in-out infinite}
+      .pulse{transform-origin:824px 156px;animation:ring 3.5s ease-out infinite}
+      @keyframes draw{0%,8%{stroke-dashoffset:620}72%,94%{stroke-dashoffset:0}100%{opacity:0}}
+      @keyframes ring{0%{transform:scale(.3);opacity:.8}100%{transform:scale(1.45);opacity:0}}
+    }
+  </style>
+</defs>
+<g clip-path="url(#frame)">
+  <rect width="1080" height="330" fill="url(#sea)"/>
+  <rect x="320" width="760" height="330" fill="url(#district)"/>
+  <path d="M446 350Q627 219 720 264T938 236T1110 131" stroke="#0a1c39" stroke-width="37" fill="none"/>
+  <path d="M446 350Q627 219 720 264T938 236T1110 131" stroke="#245594" stroke-width="23" fill="none"/>
+  <path d="M501 90L650 164 746 125 832 335M966 -20L906 124 1102 220M542 296L1040 95" stroke="#45678f" stroke-width="5" fill="none"/>
+  <rect width="1080" height="330" fill="url(#veil)"/>
+  <circle cx="824" cy="156" r="127" fill="#358aff" fill-opacity=".12" stroke="#69adff" stroke-width="2" stroke-dasharray="6 6"/>
+  <circle class="pulse" cx="824" cy="156" r="97" fill="none" stroke="#60efd1" stroke-width="2"/>
+  <path class="route" d="M613 235L697 201 681 163 746 137 770 178 824 156 906 124 956 146 1000 92" fill="none" stroke="#6bf1ce" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <use href="#mark" x="613" y="235"/><use href="#mark" x="746" y="137"/><use href="#mark" x="1000" y="92"/>
+  <g transform="translate(824 156)">
+    <path d="M0 0C-8-10-37-35-37-58a37 37 0 0 1 74 0C37-35 8-10 0 0" fill="#6bf1ce"/>
+    <path d="M-19-42V-60a19 19 0 1 1 38 0v18l-10-6-9 6-9-6Z" fill="#0a1c39"/>
+    <path d="M-7-64v6M7-64v6" stroke="white" stroke-width="5" stroke-linecap="round"/>
+  </g>
+  <g transform="translate(56 81)">
+    <path d="M0 0h25" stroke="#6bf1ce" stroke-width="4"/>
+    <text x="38" y="5" fill="#86efd9" letter-spacing="3" font-size="16" font-weight="700">CHROME  /  SIDE PANEL</text>
+    <text y="93" fill="#f3f8ff" font-weight="700" font-size="79" letter-spacing="-4">Ghost Map <tspan fill="#6bf1ce">2</tspan></text>
+    <text y="150" font-size="26" fill="#c6d9f1">Attività, contatti e recensioni</text>
+    <text y="185" font-size="26" fill="#c6d9f1">dalla mappa al tuo archivio.</text>
+  </g>
+</g>
+</svg>

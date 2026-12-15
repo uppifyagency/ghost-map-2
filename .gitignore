@@ -1,0 +1,9 @@
+node_modules/
+dist/
+extension/
+extension.tmp-*/
+.evidence/
+.profile/
+.env*
+*.log
+.DS_Store

@@ -1,0 +1,230 @@
+// One entry point for every Command. Stop and Pause abort the work in memory,
+// write the status, and only then reply.
+import {
+  placeKeyFromImport,
+  type BackupContent,
+  type BackupReader,
+  type Command,
+  type CommandError,
+  type CommandResult,
+  type Exporter,
+  type JobInput,
+  type LatLon,
+  type MapViewReading,
+  type PlacePatch,
+  type Reply,
+  type ReviewDraft,
+  type Settings,
+} from '../contract';
+import type { Clock, Engine } from './engine';
+import { LedgerRefusal, type Ledger } from './ledger';
+import { planner, validateConfig } from './plan';
+import { buildSnapshot, type StorageEstimate } from './snapshot';
+
+export type Geocoder = (query: string) => Promise<{ center: LatLon; label: string } | null>;
+
+export type CommandDeps = {
+  readonly ledger: Ledger;
+  readonly engine: Engine;
+  readonly clock: Clock;
+  readonly exporter: Exporter;
+  readonly backup: BackupReader;
+  readonly geocode: Geocoder;
+  /** Brings the Maps work tab to the front. False when there is no tab to show. */
+  readonly openMapsTab: () => Promise<boolean>;
+  /** Reads the map the user has open in a Google Maps tab. */
+  readonly readMapView: () => Promise<MapViewReading>;
+  readonly storage?: StorageEstimate;
+};
+
+type CommandOf<T extends Command['type']> = Extract<Command, { type: T }>;
+type Table = { readonly [T in Command['type']]: (c: CommandOf<T>) => Promise<CommandResult[T]> };
+
+/** Places per restore-batch job. */
+export const RESTORE_BATCH = 200;
+const DAY_MS = 86_400_000;
+const HOST = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+
+class Invalid extends Error {
+  constructor(readonly error: CommandError) {
+    super(error.message);
+  }
+}
+const invalid = (message: string): Invalid => new Invalid({ code: 'invalid', message });
+
+export class Commands {
+  private readonly table: Table;
+
+  constructor(deps: CommandDeps) {
+    const { ledger, engine, clock } = deps;
+    const storage: StorageEstimate = deps.storage ?? (async () => ({ usedBytes: 0, quotaBytes: 0 }));
+    this.table = {
+      snapshot: () => buildSnapshot(ledger, deps.exporter, storage),
+      'start-run': async (c) => {
+        const errors = validateConfig(c.config);
+        if (errors.length > 0) throw invalid(errors.join('\n'));
+        const runId = await ledger.createRun(c.config, clock.now(), planner(c.config));
+        void engine.tick();
+        return { runId };
+      },
+      'pause-run': async (c) => {
+        engine.halt(c.runId);
+        return { status: await ledger.setRunStatus(c.runId, 'pause', clock.now()) };
+      },
+      'stop-run': async (c) => {
+        engine.halt(c.runId);
+        return { status: await ledger.setRunStatus(c.runId, 'stop', clock.now()) };
+      },
+      'resume-run': async (c) => {
+        const status = await ledger.setRunStatus(c.runId, 'resume', clock.now());
+        engine.release(c.runId);
+        return { status };
+      },
+      'retry-missing-cells': async (c) => {
+        const requeued = await ledger.retryMissingCells(c.runId, clock.now());
+        engine.release(c.runId);
+        return { requeued };
+      },
+      'open-maps-tab': async () => ({ opened: await deps.openMapsTab() }),
+      'read-map-view': () => deps.readMapView(),
+      'watch-state': () => ledger.watchState(),
+      geocode: async (c) => {
+        const q = c.query.trim();
+        if (q === '') throw invalid('Please enter a city');
+        const found = await deps.geocode(q);
+        if (found === null) throw new Invalid({ code: 'not_found', message: `no place called ${q}` });
+        return found;
+      },
+      'import-websites': async (c) => {
+        const patches = new Map<string, PlacePatch>();
+        let rejected = 0;
+        let duplicates = 0;
+        for (const raw of c.hosts) {
+          const host = normalizeHost(raw);
+          if (host === null) {
+            rejected++;
+            continue;
+          }
+          const key = placeKeyFromImport(host, fnv1a(host));
+          if (patches.has(key)) {
+            duplicates++;
+            continue;
+          }
+          patches.set(key, { key, source: 'import', website: `https://${host}`, websiteDomain: host, title: host });
+        }
+        const r = await ledger.importPlaces([...patches.values()], clock.now());
+        return { added: r.added, duplicates: duplicates + r.duplicates, rejected };
+      },
+      export: (c) =>
+        deps.exporter.run({ format: c.format, source: { places: () => ledger.places(), reviews: () => ledger.reviews() }, now: clock.now() }),
+      'restore-backup': async (c) => {
+        const content = readBackup(deps.backup, c.text);
+        const config = { kind: 'restore', fileName: c.fileName, declaredRows: content.declaredRows } as const;
+        const runId = await ledger.createRun(config, clock.now(), () => restoreBatches(content));
+        void engine.tick();
+        return { runId, declaredRows: content.declaredRows };
+      },
+      'save-settings': async (c) => {
+        const errors = settingsErrors(c.settings);
+        if (errors.length > 0) throw invalid(errors.join('\n'));
+        return { settings: await ledger.saveSettings(c.settings) };
+      },
+      cleanup: async (c) => {
+        if (!Number.isFinite(c.olderThanDays) || c.olderThanDays < 0) throw invalid('olderThanDays must be zero or more');
+        return { removed: await ledger.cleanup(clock.now() - c.olderThanDays * DAY_MS, c.onlyWithEmail) };
+      },
+      'delete-all': async () => {
+        engine.haltAll();
+        return { epoch: await ledger.clear(false) };
+      },
+      'factory-reset': async () => {
+        engine.haltAll();
+        return { epoch: await ledger.clear(true) };
+      },
+      sightings: async (c) => ({ accepted: await ledger.sightings(c.epoch, c.runId, c.places, clock.now()) }),
+    };
+  }
+
+  async handle<T extends Command['type']>(command: CommandOf<T>): Promise<Reply<CommandResult[T]>> {
+    try {
+      return { ok: true, value: await this.dispatch(command.type, command) };
+    } catch (e) {
+      return { ok: false, error: toError(e) };
+    }
+  }
+
+  private dispatch<T extends Command['type']>(type: T, command: CommandOf<T>): Promise<CommandResult[T]> {
+    const fn: (c: CommandOf<T>) => Promise<CommandResult[T]> = this.table[type];
+    return fn(command);
+  }
+}
+
+function toError(e: unknown): CommandError {
+  if (e instanceof LedgerRefusal || e instanceof Invalid) return e.error;
+  if (isCommandError(e)) return e;
+  return { code: 'internal', message: e instanceof Error ? e.message : String(e) };
+}
+
+const CODES: ReadonlySet<string> = new Set(['invalid', 'stale_epoch', 'not_found', 'conflict', 'busy', 'internal']);
+function isCommandError(e: unknown): e is CommandError {
+  return typeof e === 'object' && e !== null && 'code' in e && 'message' in e && typeof e.code === 'string' && CODES.has(e.code) && typeof e.message === 'string';
+}
+
+function readBackup(reader: BackupReader, text: string): BackupContent {
+  try {
+    return reader.read(text);
+  } catch (e) {
+    throw isCommandError(e) ? new Invalid(e) : invalid(e instanceof Error ? e.message : 'not a backup');
+  }
+}
+
+/** Places in batches; each review travels with its place so it finds the row it belongs to. */
+export function restoreBatches(content: BackupContent): JobInput[] {
+  const reviewsOf = new Map<string, ReviewDraft[]>();
+  for (const r of content.reviews) reviewsOf.set(r.placeKey, [...(reviewsOf.get(r.placeKey) ?? []), r]);
+  const batches: JobInput[] = [];
+  for (let i = 0; i < content.places.length; i += RESTORE_BATCH) {
+    const places = content.places.slice(i, i + RESTORE_BATCH);
+    const reviews = places.flatMap((p) => reviewsOf.get(p.key) ?? []);
+    for (const p of places) reviewsOf.delete(p.key);
+    batches.push({ kind: 'restore-batch', places, reviews });
+  }
+  // Reviews of places that are not in the backup can only attach to rows already in the ledger.
+  const rest = [...reviewsOf.values()].flat();
+  if (rest.length > 0) batches.push({ kind: 'restore-batch', places: [], reviews: rest });
+  return batches;
+}
+
+function settingsErrors(s: Settings): string[] {
+  const positive = (n: number): boolean => Number.isFinite(n) && n > 0;
+  const errors: string[] = [];
+  if (!positive(s.email.requestsPerMinute)) errors.push('email.requestsPerMinute must be positive');
+  if (!Number.isSafeInteger(s.email.concurrency) || s.email.concurrency < 1) errors.push('email.concurrency must be a positive integer');
+  if (!positive(s.email.timeoutMs)) errors.push('email.timeoutMs must be positive');
+  if (!Number.isFinite(s.maps.minGapMs) || s.maps.minGapMs < 0) errors.push('maps.minGapMs must be zero or more');
+  if (!Number.isSafeInteger(s.maps.concurrency) || s.maps.concurrency < 1) errors.push('maps.concurrency must be a positive integer');
+  if (!Number.isSafeInteger(s.reviews.perPlace) || s.reviews.perPlace < 1) errors.push('reviews.perPlace must be a positive integer');
+  return errors;
+}
+
+function normalizeHost(raw: string): string | null {
+  const text = raw.trim().toLowerCase();
+  if (text === '') return null;
+  let host: string;
+  try {
+    host = new URL(text.includes('://') ? text : `https://${text}`).hostname;
+  } catch {
+    return null;
+  }
+  host = host.replace(/^www\./, '');
+  return HOST.test(host) ? host : null;
+}
+
+function fnv1a(s: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(36);
+}

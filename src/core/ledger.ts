@@ -1,0 +1,973 @@
+// The durable ledger. Every mutation is a named function that runs in ONE IndexedDB
+// transaction. Nothing outside this file writes to the database.
+import {
+  DEFAULT_MAPS_LOCALE,
+  DEFAULT_SETTINGS,
+  BLOCKED_OUTCOMES,
+  epoch as toEpoch,
+  life as toLife,
+  type Activity,
+  type ActivityDraft,
+  type AreaResults,
+  type CommandError,
+  type Epoch,
+  type Job,
+  type JobId,
+  type JobInput,
+  type JobKind,
+  type Life,
+  type Outcome,
+  type Place,
+  type PlaceFields,
+  type PlaceKey,
+  type PlacePatch,
+  type Review,
+  type ReviewDraft,
+  type ReviewId,
+  type Run,
+  type RunConfig,
+  type RunId,
+  type RunStatus,
+  type SearchStamp,
+  type MapsLocale,
+  type Settings,
+  type Step,
+  jobId,
+  parsePlaceKey,
+  runId as toRunId,
+} from '../contract';
+
+// ---- Rows -------------------------------------------------------------------
+
+export type MetaRow = { readonly k: 'meta'; readonly epoch: Epoch; readonly life: number; readonly seq: number };
+
+/** A Job plus fields derived in the same transaction as the row. */
+export type JobRow = Job & {
+  /** Identity of the current lease. A commit must present it. */
+  readonly lease: string | null;
+  readonly lastOutcome: Outcome | null;
+  /**
+   * Units the steps of this job handed in, saved or already known. `yielded` counts only the new ones.
+   * A job's limit is measured against this: a reviews pass over stored reviews still stops at its limit.
+   */
+  readonly carried: number;
+};
+
+/** Rows saved before ledger code knew the Maps language and country lack them. */
+type StoredSettings = Omit<Settings, 'maps'> & { readonly maps: Omit<Settings['maps'], 'language' | 'country'> & Partial<MapsLocale> };
+type SettingsRow = { readonly k: 'settings'; readonly value: StoredSettings };
+
+const STORES = ['meta', 'runs', 'jobs', 'places', 'reviews', 'activity', 'settings', 'observations'] as const;
+type StoreName = (typeof STORES)[number];
+
+/**
+ * 1: first release. 2: area configs and search stamps carry a `shape` instead of a flat `center` and `radiusKm`.
+ * 3: every place a cell of an area run hands in is observed for that run, known places included.
+ */
+const DB_VERSION = 3;
+
+/** One place seen by one area run, once. A place found again by the same run keeps its first time. */
+type ObservationRow = { readonly runId: RunId; readonly placeKey: PlaceKey; readonly observedAt: number };
+
+type RunRow = Run & { readonly tracksObservations?: true };
+
+// ---- Place merge ------------------------------------------------------------
+
+const PLACE_FIELDS = [
+  'title', 'category', 'phone', 'website', 'websiteDomain', 'address', 'addressFormatted', 'postcode', 'city',
+  'province', 'countryCode', 'timezone', 'adminRegions', 'latitude', 'longitude', 'rating', 'reviewCount',
+  'reviewDistribution', 'reviewThemes', 'reviewSnippet', 'openingHours', 'hoursWeekly', 'openStatusShort',
+  'openStatusFull', 'description', 'claimStatus', 'lastUpdatedByOwner', 'googleMapsUrl', 'placeId', 'featureId',
+  'knowledgeGraphId', 'categoryNames', 'categoryCodes', 'searchResultType', 'priceRange', 'priceHistogram',
+  'reservationUrl', 'reservationDomain', 'primaryPhotoUrl', 'ownerName', 'ownerId', 'ownerPhotoUrl',
+  'serviceOptions', 'emails', 'pec', 'social', 'partitaIva', 'codiceFiscale',
+] as const satisfies readonly (keyof PlaceFields)[];
+type Unlisted = Exclude<keyof PlaceFields, (typeof PLACE_FIELDS)[number]>;
+const everyFieldListed: [Unlisted] extends [never] ? true : never = true;
+void everyFieldListed;
+
+type FillField = Exclude<(typeof PLACE_FIELDS)[number], 'emails' | 'pec'>;
+
+function emptyFields(): PlaceFields {
+  return {
+    title: null, category: null, phone: null, website: null, websiteDomain: null, address: null,
+    addressFormatted: null, postcode: null, city: null, province: null, countryCode: null, timezone: null,
+    adminRegions: null, latitude: null, longitude: null, rating: null, reviewCount: null, reviewDistribution: null,
+    reviewThemes: null, reviewSnippet: null, openingHours: null, hoursWeekly: null, openStatusShort: null,
+    openStatusFull: null, description: null, claimStatus: null, lastUpdatedByOwner: null, googleMapsUrl: null,
+    placeId: null, featureId: null, knowledgeGraphId: null, categoryNames: null, categoryCodes: null,
+    searchResultType: null, priceRange: null, priceHistogram: null, reservationUrl: null, reservationDomain: null,
+    primaryPhotoUrl: null, ownerName: null, ownerId: null, ownerPhotoUrl: null, serviceOptions: null, emails: null,
+    pec: null, social: null, partitaIva: null, codiceFiscale: null,
+  };
+}
+
+function fill<K extends FillField>(target: PlaceFields, patch: Partial<Readonly<PlaceFields>>, k: K): boolean {
+  const v = patch[k];
+  if (target[k] !== null || v === undefined || v === null) return false;
+  target[k] = v;
+  return true;
+}
+
+function union(known: readonly string[] | null, incoming: readonly string[] | null | undefined): { list: readonly string[] | null; added: number } {
+  if (incoming === undefined || incoming === null || incoming.length === 0) return { list: known, added: 0 };
+  const seen = new Set((known ?? []).map((e) => e.trim().toLowerCase()));
+  const list = [...(known ?? [])];
+  for (const raw of incoming) {
+    const e = raw.trim().toLowerCase();
+    if (e === '' || seen.has(e)) continue;
+    seen.add(e);
+    list.push(e);
+  }
+  return { list, added: list.length - (known?.length ?? 0) };
+}
+
+export type MergeResult = { readonly place: Place; readonly changed: boolean; readonly created: boolean; readonly newEmails: number };
+
+/**
+ * Fill-only merge. A patch fills null fields and never overwrites a known value.
+ * Exceptions: `emailStatus` replaces, `emails` and `pec` are unioned, `stamp` is set only if absent.
+ */
+export function mergePlace(existing: Place | null, patch: PlacePatch, epoch: Epoch, now: number): MergeResult {
+  const fields: PlaceFields = existing === null ? emptyFields() : pickFields(existing);
+  let changed = existing === null;
+  for (const k of PLACE_FIELDS) {
+    if (k === 'emails' || k === 'pec') continue;
+    if (fill(fields, patch, k)) changed = true;
+  }
+  const emails = union(fields.emails, patch.emails);
+  const pec = union(fields.pec, patch.pec);
+  fields.emails = emails.list;
+  fields.pec = pec.list;
+  if (emails.added > 0 || pec.added > 0) changed = true;
+
+  const stamp = existing?.stamp ?? patch.stamp ?? null;
+  if (existing !== null && existing.stamp === null && stamp !== null) changed = true;
+  const emailStatus = patch.emailStatus ?? existing?.emailStatus ?? 'none';
+  const emailCheckedAt = patch.emailStatus !== undefined ? (patch.emailCheckedAt ?? now) : (existing?.emailCheckedAt ?? patch.emailCheckedAt ?? null);
+  if (patch.emailStatus !== undefined) changed = true;
+
+  const place: Place = {
+    ...fields,
+    key: patch.key,
+    epoch,
+    source: existing?.source ?? patch.source,
+    firstSeenAt: existing?.firstSeenAt ?? patch.firstSeenAt ?? now,
+    updatedAt: changed ? now : (existing?.updatedAt ?? now),
+    stamp,
+    emailStatus,
+    emailCheckedAt,
+    reviewsFetched: existing?.reviewsFetched ?? 0,
+    newestReviewId: existing?.newestReviewId ?? null,
+  };
+  return { place, changed, created: existing === null, newEmails: emails.added };
+}
+
+function pickFields(p: Place): PlaceFields {
+  const f = emptyFields();
+  for (const k of PLACE_FIELDS) copyField(f, p, k);
+  return f;
+}
+function copyField<K extends keyof PlaceFields>(target: PlaceFields, src: Readonly<PlaceFields>, k: K): void {
+  target[k] = src[k];
+}
+
+// ---- IndexedDB plumbing -----------------------------------------------------
+
+function req<T>(r: IDBRequest<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    r.onsuccess = () => resolve(r.result);
+    r.onerror = () => reject(r.error ?? new Error('request failed'));
+  });
+}
+
+type Tx = {
+  readonly raw: IDBTransaction;
+  store(name: StoreName): IDBObjectStore;
+};
+
+/** Thrown inside a transaction to abort it and reply with a typed error. */
+export class LedgerRefusal extends Error {
+  constructor(readonly error: CommandError) {
+    super(error.message);
+  }
+}
+
+export type Changed = { readonly seq: number; readonly epoch: Epoch };
+export type Listener = (change: Changed) => void;
+
+export type RunAction = 'pause' | 'resume' | 'stop';
+
+export type Decision =
+  | { readonly tag: 'done' }
+  | { readonly tag: 'continue'; readonly cursor: string }
+  | { readonly tag: 'retry'; readonly notBefore: number; readonly attempt: number }
+  | { readonly tag: 'fail'; readonly retryable: boolean; readonly attempt: number }
+  | { readonly tag: 'pause-run' };
+
+export type CommitPolicy = {
+  decide(job: JobRow, step: Step, now: number): Decision;
+  /** True when the run of `job` should pause because nothing but blocks came back so far. */
+  stalled(job: JobRow, lastOutcomes: readonly Outcome[]): boolean;
+};
+
+export type CommitRequest = {
+  readonly life: Life;
+  readonly lease: string;
+  readonly epoch: Epoch;
+  readonly jobId: JobId;
+  readonly step: Step;
+  readonly now: number;
+  readonly host: string;
+  readonly policy: CommitPolicy;
+};
+
+export type CommitResult =
+  | { readonly tag: 'committed'; readonly seq: number; readonly runStatus: RunStatus }
+  | { readonly tag: 'refused'; readonly reason: 'epoch' | 'lease' | 'run' };
+
+export type LeaseRequest = {
+  readonly life: Life;
+  readonly now: number;
+  /** Given the settings read in the same transaction, a function that takes a slot for a kind if one is free. */
+  slots(settings: Settings): (kind: JobKind) => boolean;
+  token(): string;
+  until(kind: JobKind, settings: Settings): number;
+};
+
+export type LeaseResult = {
+  readonly epoch: Epoch;
+  readonly settings: Settings;
+  readonly jobs: readonly JobRow[];
+  /** Earliest future `notBefore` among pending jobs of running runs, for the next wake. */
+  readonly nextAt: number | null;
+};
+
+export type PlanInput = { readonly places: readonly Place[]; readonly jobs: readonly JobRow[]; readonly settings: Settings };
+export type Planner = (input: PlanInput) => readonly JobInput[];
+
+export type SnapshotRows = {
+  readonly meta: MetaRow;
+  readonly runs: readonly Run[];
+  readonly jobs: readonly JobRow[];
+  readonly places: readonly Place[];
+  /** Reviews per place key, keys without a place row included. */
+  readonly reviewsByPlace: ReadonlyMap<PlaceKey, number>;
+  readonly reviewCount: number;
+  readonly activity: readonly Activity[];
+  readonly settings: Settings;
+};
+
+const CREATING_KINDS: ReadonlySet<JobKind> = new Set<JobKind>(['cell', 'restore-batch']);
+const ACTIVE_STATUSES: ReadonlySet<RunStatus> = new Set<RunStatus>(['running', 'paused']);
+const BLOCKED: ReadonlySet<Outcome> = new Set<Outcome>(BLOCKED_OUTCOMES);
+const MAPS_HOST = 'www.google.com';
+
+export const jobHost = (input: JobInput): string => {
+  if (input.kind !== 'site-email') return MAPS_HOST;
+  try {
+    return new URL(input.website).hostname;
+  } catch {
+    return input.website;
+  }
+};
+
+export const jobSubject = (input: JobInput): string => {
+  switch (input.kind) {
+    case 'cell':
+      return `${input.keyword} @ cell ${input.cell}`;
+    case 'place':
+    case 'reviews':
+      return input.placeKey;
+    case 'site-email':
+      return jobHost(input);
+    case 'restore-batch':
+      return `${input.places.length} places, ${input.reviews.length} reviews`;
+  }
+};
+
+function createStores(db: IDBDatabase): void {
+  db.createObjectStore('meta', { keyPath: 'k' });
+  db.createObjectStore('runs', { keyPath: 'id' }).createIndex('status', 'status');
+  const jobs = db.createObjectStore('jobs', { keyPath: 'id' });
+  jobs.createIndex('byRun', 'runId');
+  jobs.createIndex('byTag', 'state.tag');
+  jobs.createIndex('byRunTag', ['runId', 'state.tag']);
+  db.createObjectStore('places', { keyPath: 'key' });
+  db.createObjectStore('reviews', { keyPath: ['placeKey', 'reviewId'] }).createIndex('byPlace', 'placeKey');
+  db.createObjectStore('activity', { autoIncrement: true });
+  db.createObjectStore('settings', { keyPath: 'k' });
+}
+
+function createObservations(db: IDBDatabase): void {
+  const s = db.createObjectStore('observations', { keyPath: ['runId', 'placeKey'] });
+  s.createIndex('byRun', 'runId');
+  s.createIndex('byPlace', 'placeKey');
+}
+
+// ---- Migration 1 -> 2 ---------------------------------------------------------
+
+const isObject = (v: unknown): v is Readonly<Record<string, unknown>> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** `{center, radiusKm, ...}` written before shapes, which was always a circle, as `{shape, ...}`. Null when there is nothing to change. */
+function withCircleShape(v: unknown): Record<string, unknown> | null {
+  if (!isObject(v) || Object.hasOwn(v, 'shape') || !Object.hasOwn(v, 'center')) return null;
+  const { center, radiusKm, ...rest } = v;
+  return { ...rest, shape: { kind: 'circle', center, radiusKm } };
+}
+
+const placeWithShape = (place: unknown): Record<string, unknown> | null => {
+  if (!isObject(place)) return null;
+  const stamp = withCircleShape(place['stamp']);
+  return stamp === null ? null : { ...place, stamp };
+};
+
+/** The row as version 2 stores it, or null when it is already in that form. Pure, so running it twice changes nothing. */
+function shapedRow(store: 'runs' | 'places' | 'jobs', row: unknown): Record<string, unknown> | null {
+  if (!isObject(row)) return null;
+  switch (store) {
+    case 'runs': {
+      const config = row['config'];
+      if (!isObject(config) || config['kind'] !== 'area') return null;
+      const shaped = withCircleShape(config);
+      return shaped === null ? null : { ...row, config: shaped };
+    }
+    case 'places':
+      return placeWithShape(row);
+    case 'jobs': {
+      const input = row['input'];
+      if (!isObject(input) || input['kind'] !== 'restore-batch' || !Array.isArray(input['places'])) return null;
+      const places: unknown[] = input['places'];
+      const shaped = places.map((p) => placeWithShape(p));
+      if (shaped.every((p) => p === null)) return null;
+      return { ...row, input: { ...input, places: places.map((p, i) => shaped[i] ?? p) } };
+    }
+  }
+}
+
+/** Runs inside the upgrade transaction, so an interrupted upgrade leaves version 1 untouched. */
+function migrateToShapes(tx: IDBTransaction): void {
+  for (const store of ['runs', 'places', 'jobs'] as const) {
+    const cursor = tx.objectStore(store).openCursor();
+    cursor.onsuccess = () => {
+      const c = cursor.result;
+      if (c === null) return;
+      const next = shapedRow(store, c.value);
+      if (next !== null) c.update(next);
+      c.continue();
+    };
+  }
+}
+
+export class Ledger {
+  private readonly listeners = new Set<Listener>();
+
+  private constructor(
+    private readonly db: IDBDatabase,
+    private readonly keyRange: typeof IDBKeyRange,
+  ) {}
+
+  /** `keyRange` is the IDBKeyRange of the same implementation as `factory`. */
+  static async open(name: string, factory: IDBFactory, keyRange: typeof IDBKeyRange): Promise<Ledger> {
+    const request = factory.open(name, DB_VERSION);
+    request.onupgradeneeded = (event) => {
+      const db = request.result;
+      if (event.oldVersion < 1) createStores(db);
+      if (event.oldVersion < 3) createObservations(db);
+      const tx = request.transaction;
+      if (event.oldVersion < 2 && event.oldVersion >= 1 && tx !== null) migrateToShapes(tx);
+    };
+    const db = await req(request);
+    const ledger = new Ledger(db, keyRange);
+    await ledger.run(['meta'], 'readwrite', async (tx) => {
+      const meta = await readMeta(tx);
+      if (meta === undefined) await req(tx.store('meta').put(initialMeta()));
+    });
+    return ledger;
+  }
+
+  close(): void {
+    this.db.close();
+  }
+
+  subscribe(listener: Listener): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  // ---- transactions ---------------------------------------------------------
+
+  private async run<T>(stores: readonly StoreName[], mode: IDBTransactionMode, fn: (tx: Tx) => Promise<T>): Promise<T> {
+    const raw = this.db.transaction([...stores], mode);
+    const finished = new Promise<void>((resolve, reject) => {
+      raw.oncomplete = () => resolve();
+      raw.onabort = () => reject(raw.error ?? new Error('transaction aborted'));
+    });
+    const tx: Tx = { raw, store: (name) => raw.objectStore(name) };
+    let value: T;
+    try {
+      value = await fn(tx);
+    } catch (e) {
+      try {
+        raw.abort();
+      } catch {
+        // already finished
+      }
+      await finished.catch(() => undefined);
+      throw e;
+    }
+    await finished;
+    return value;
+  }
+
+  /** A transaction that bumps `seq` when `fn` reports a change, and tells listeners after it commits. */
+  private async mutate<T>(
+    stores: readonly StoreName[],
+    fn: (tx: Tx, meta: MetaRow) => Promise<{ value: T; changed: boolean; epoch?: Epoch; life?: number }>,
+  ): Promise<T> {
+    const all: StoreName[] = stores.includes('meta') ? [...stores] : ['meta', ...stores];
+    let notice: Changed | null = null;
+    const value = await this.run(all, 'readwrite', async (tx) => {
+      const meta = await mustMeta(tx);
+      const out = await fn(tx, meta);
+      if (out.changed) {
+        const next: MetaRow = { ...meta, epoch: out.epoch ?? meta.epoch, life: out.life ?? meta.life, seq: meta.seq + 1 };
+        await req(tx.store('meta').put(next));
+        notice = { seq: next.seq, epoch: next.epoch };
+      }
+      return out.value;
+    });
+    const sent: Changed | null = notice;
+    if (sent !== null) for (const l of this.listeners) l(sent);
+    return value;
+  }
+
+  // ---- reads ----------------------------------------------------------------
+
+  meta(): Promise<MetaRow> {
+    return this.run(['meta'], 'readonly', mustMeta);
+  }
+
+  place(key: PlaceKey): Promise<Place | null> {
+    return this.run(['places'], 'readonly', async (tx) => (await req<Place | undefined>(tx.store('places').get(key))) ?? null);
+  }
+
+  /** The epoch and the running manual run, read together, for the content script. */
+  watchState(): Promise<{ epoch: Epoch; runId: RunId | null }> {
+    return this.run(['meta', 'runs'], 'readonly', async (tx) => {
+      const meta = await mustMeta(tx);
+      const running = await req<Run[]>(tx.store('runs').index('status').getAll('running'));
+      return { epoch: meta.epoch, runId: running.find((r) => r.config.kind === 'manual')?.id ?? null };
+    });
+  }
+
+  /** Runs that are running and runs that are paused, for the worker's alarm and the Maps tab. */
+  liveRuns(): Promise<{ running: number; paused: number }> {
+    return this.run(['runs'], 'readonly', async (tx) => {
+      const status = tx.store('runs').index('status');
+      const [running, paused] = await Promise.all([req(status.count('running')), req(status.count('paused'))]);
+      return { running, paused };
+    });
+  }
+
+  settings(): Promise<Settings> {
+    return this.run(['settings'], 'readonly', readSettings);
+  }
+
+  async *places(): AsyncIterable<Place> {
+    yield* this.chunks<Place>('places');
+  }
+
+  async *reviews(): AsyncIterable<Review> {
+    yield* this.chunks<Review>('reviews');
+  }
+
+  private async *chunks<T>(store: 'places' | 'reviews'): AsyncIterable<T> {
+    let after: IDBValidKey | null = null;
+    for (;;) {
+      const from: IDBValidKey | null = after;
+      const page: { values: T[]; keys: IDBValidKey[] } = await this.run([store], 'readonly', async (tx) => {
+        const range: IDBKeyRange | null = from === null ? null : this.keyRange.lowerBound(from, true);
+        const s = tx.store(store);
+        const [values, keys] = await Promise.all([req<T[]>(s.getAll(range, 500)), req<IDBValidKey[]>(s.getAllKeys(range, 500))]);
+        return { values, keys };
+      });
+      yield* page.values;
+      const last = page.keys[page.keys.length - 1];
+      if (page.keys.length < 500 || last === undefined) return;
+      after = last;
+    }
+  }
+
+  /** Everything the snapshot needs, read in one transaction so the numbers agree. */
+  snapshotRows(activityLimit: number): Promise<SnapshotRows> {
+    return this.run(STORES, 'readonly', async (tx) => {
+      const meta = await mustMeta(tx);
+      const [runs, jobs, places, settings] = await Promise.all([
+        req<Run[]>(tx.store('runs').getAll()),
+        req<JobRow[]>(tx.store('jobs').getAll()),
+        req<Place[]>(tx.store('places').getAll()),
+        readSettings(tx),
+      ]);
+      const reviewsByPlace = await countByKey(tx.store('reviews').index('byPlace'));
+      const activity: Activity[] = [];
+      await eachCursor(tx.store('activity').openCursor(null, 'prev'), (c) => {
+        activity.push(c.value);
+        return activity.length < activityLimit;
+      });
+      const reviewCount = [...reviewsByPlace.values()].reduce((a, b) => a + b, 0);
+      return { meta, runs, jobs, places, reviewsByPlace, reviewCount, activity, settings };
+    });
+  }
+
+  /** The requested shape applies only to this read. Manual exports keep the original stamp. */
+  areaResults(id: RunId): Promise<AreaResults> {
+    return this.run(['runs', 'jobs', 'places', 'observations'], 'readonly', async (tx) => {
+      const run = await req<RunRow | undefined>(tx.store('runs').get(id));
+      if (run === undefined) throw new LedgerRefusal({ code: 'not_found', message: `no run ${id}` });
+      if (run.config.kind !== 'area') throw new LedgerRefusal({ code: 'invalid', message: `run ${id} is not an area run` });
+      if (ACTIVE_STATUSES.has(run.status)) throw new LedgerRefusal({ code: 'conflict', message: `run ${id} is still ${run.status}` });
+      if (!run.tracksObservations) {
+        throw new LedgerRefusal({ code: 'invalid', message: `run ${id} ran before results were tracked per search` });
+      }
+      const [observed, failed] = await Promise.all([
+        req<ObservationRow[]>(tx.store('observations').index('byRun').getAll(id)),
+        req(tx.store('jobs').index('byRunTag').count([id, 'failed'])),
+      ]);
+      const places = tx.store('places');
+      const rows = observed.length * 2 >= (await req(places.count()))
+        ? await req<Place[]>(places.getAll())
+        : await Promise.all(observed.map((o) => req<Place | undefined>(places.get(o.placeKey))));
+      const times = new Map(observed.map(o => [o.placeKey, o.observedAt]));
+      const stamp: SearchStamp = { runId: run.id, shape: run.config.shape };
+      const found: { place: Place; observedAt: number }[] = [];
+      for (const place of rows) {
+        if (!place) continue;
+        const observedAt = times.get(place.key);
+        if (observedAt !== undefined) found.push({ place: { ...place, stamp }, observedAt });
+      }
+      const status = run.status === 'stopped' ? 'stopped' : failed > 0 ? 'incomplete' : 'done';
+      return { status, places: found };
+    });
+  }
+
+  // ---- engine lifecycle -----------------------------------------------------
+
+  /** A new incarnation: life goes up, and every lease of an older life returns to pending. */
+  startLife(now: number): Promise<{ life: Life; epoch: Epoch }> {
+    return this.mutate(['jobs'], async (tx, meta) => {
+      const next = toLife(meta.life + 1);
+      const leased = await req<JobRow[]>(tx.store('jobs').index('byTag').getAll('leased'));
+      for (const job of leased) {
+        if (job.state.tag === 'leased' && job.state.life < next) await req(tx.store('jobs').put(toPending(job, now)));
+      }
+      return { value: { life: next, epoch: meta.epoch }, changed: true, life: next };
+    });
+  }
+
+  /** Leases pending jobs of running runs, up to the free slots of their kind. */
+  lease(r: LeaseRequest): Promise<LeaseResult> {
+    return this.mutate(['runs', 'jobs', 'settings'], async (tx, meta) => {
+      const settings = await readSettings(tx);
+      if (meta.life !== r.life) return { value: { epoch: meta.epoch, settings, jobs: [], nextAt: null }, changed: false };
+      const running = new Set((await req<Run[]>(tx.store('runs').index('status').getAll('running'))).map((run) => run.id));
+      const free = r.slots(settings);
+      const pending = await req<JobRow[]>(tx.store('jobs').index('byTag').getAll('pending'));
+      const jobs: JobRow[] = [];
+      let nextAt: number | null = null;
+      for (const job of pending) {
+        if (job.state.tag !== 'pending' || !running.has(job.runId) || job.epoch !== meta.epoch) continue;
+        if (job.state.notBefore > r.now) {
+          nextAt = nextAt === null ? job.state.notBefore : Math.min(nextAt, job.state.notBefore);
+          continue;
+        }
+        if (!free(job.input.kind)) continue;
+        const leased: JobRow = {
+          ...job,
+          lease: r.token(),
+          state: { tag: 'leased', life: r.life, until: r.until(job.input.kind, settings) },
+          updatedAt: r.now,
+        };
+        await req(tx.store('jobs').put(leased));
+        jobs.push(leased);
+      }
+      return { value: { epoch: meta.epoch, settings, jobs, nextAt }, changed: jobs.length > 0 };
+    });
+  }
+
+  /**
+   * Saves a Step and the job's new state in ONE transaction, after re-reading the
+   * epoch, the lease and the run status. If any check fails nothing is written.
+   */
+  commit(c: CommitRequest): Promise<CommitResult> {
+    return this.mutate(['runs', 'jobs', 'places', 'reviews', 'activity', 'observations'], async (tx, meta) => {
+      if (meta.epoch !== c.epoch) return refused('epoch');
+      const job = await req<JobRow | undefined>(tx.store('jobs').get(c.jobId));
+      if (job === undefined || job.state.tag !== 'leased' || job.state.life !== c.life || job.lease !== c.lease) return refused('lease');
+      const run = await req<Run | undefined>(tx.store('runs').get(job.runId));
+      if (run === undefined || run.status !== 'running') return refused('run');
+
+      const seq = meta.seq + 1;
+      const log = activityWriter(tx, seq, meta.epoch, c.now);
+      const mayCreate = CREATING_KINDS.has(job.input.kind);
+      const stamp = areaStamp(run, job.input.kind);
+      let yielded = 0;
+      for (const found of c.step.places) {
+        const patch = stamp === null ? found : { ...found, stamp };
+        const r = await upsertPlace(tx, patch, meta.epoch, c.now, mayCreate);
+        yielded += (r.created ? 1 : 0) + r.newEmails;
+      }
+      if (stamp !== null) await observe(tx, run.id, c.step.places, c.now);
+      yielded += await saveReviews(tx, c.step.reviews, meta.epoch, c.now);
+
+      for (const [i, input] of c.step.spawn.entries()) {
+        await req(tx.store('jobs').add(newJob(jobId(`${job.id}.${seq}.${i}`), job.runId, meta.epoch, input, c.now)));
+      }
+      for (const e of c.step.events) await log(e);
+
+      const decision = c.policy.decide(job, c.step, c.now);
+      const carried = c.step.places.length + c.step.reviews.length;
+      await req(tx.store('jobs').put(applyDecision(job, decision, c.step.outcome, { yielded, carried }, c.now)));
+      if (decision.tag === 'fail') {
+        await log({ type: 'job-failed', jobKind: job.input.kind, subject: jobSubject(job.input), outcome: c.step.outcome });
+      }
+
+      let status: RunStatus = 'running';
+      const blockedNow = BLOCKED.has(c.step.outcome);
+      const stalled =
+        blockedNow &&
+        c.policy.stalled(
+          job,
+          (await req<JobRow[]>(tx.store('jobs').index('byRun').getAll(job.runId))).flatMap((j) => (j.lastOutcome === null ? [] : [j.lastOutcome])),
+        );
+      if (decision.tag === 'pause-run' || stalled) {
+        status = 'paused';
+        await log({ type: 'blocked', outcome: c.step.outcome, host: c.host });
+      } else if ((await openJobs(tx, job.runId)) === 0) {
+        status = 'done';
+        await log({ type: 'run-ended', runKind: run.config.kind, status });
+      }
+      if (status !== 'running') await req(tx.store('runs').put({ ...run, status, endedAt: status === 'done' ? c.now : null }));
+      return { value: { tag: 'committed', seq, runStatus: status }, changed: true };
+    });
+  }
+
+  // ---- commands -------------------------------------------------------------
+
+  /** Creates a run and its planned jobs. At most one running or paused run per kind. */
+  createRun(config: RunConfig, now: number, plan: Planner): Promise<RunId> {
+    return this.mutate(['runs', 'jobs', 'places', 'settings', 'activity'], async (tx, meta) => {
+      const active = (await req<Run[]>(tx.store('runs').getAll())).find((r) => r.config.kind === config.kind && ACTIVE_STATUSES.has(r.status));
+      if (active !== undefined) throw new LedgerRefusal({ code: 'conflict', message: `a ${config.kind} run is already ${active.status}` });
+      const needsRows = config.kind === 'email' || config.kind === 'reviews' || config.kind === 'enrich';
+      const [places, jobs, settings] = needsRows
+        ? await Promise.all([req<Place[]>(tx.store('places').getAll()), req<JobRow[]>(tx.store('jobs').getAll()), readSettings(tx)])
+        : [[], [], await readSettings(tx)];
+      const inputs = plan({ places, jobs, settings });
+      const seq = meta.seq + 1;
+      const id = toRunId(`r${seq}`);
+      const empty = inputs.length === 0 && config.kind !== 'manual';
+      const run: Run = { id, epoch: meta.epoch, config, status: empty ? 'done' : 'running', createdAt: now, endedAt: empty ? now : null };
+      const row: RunRow = config.kind === 'area' ? { ...run, tracksObservations: true } : run;
+      await req(tx.store('runs').add(row));
+      for (const [i, input] of inputs.entries()) {
+        await req(tx.store('jobs').add(newJob(jobId(`${id}.${String(i).padStart(6, '0')}`), id, meta.epoch, input, now)));
+      }
+      if (empty) await activityWriter(tx, seq, meta.epoch, now)({ type: 'run-ended', runKind: config.kind, status: 'done' });
+      return { value: id, changed: true };
+    });
+  }
+
+  /** Pause, resume or stop. The status is durable before the caller replies. */
+  setRunStatus(id: RunId, action: RunAction, now: number): Promise<RunStatus> {
+    return this.mutate(['runs', 'jobs', 'activity'], async (tx, meta) => {
+      const run = await req<Run | undefined>(tx.store('runs').get(id));
+      if (run === undefined) throw new LedgerRefusal({ code: 'not_found', message: `no run ${id}` });
+      const target = nextStatus(run.status, action);
+      if (target === null) throw new LedgerRefusal({ code: 'conflict', message: `cannot ${action} a ${run.status} run` });
+      if (target === run.status) return { value: target, changed: false };
+      await req(tx.store('runs').put({ ...run, status: target, endedAt: target === 'stopped' ? now : null }));
+      // Pause keeps its leases: the commit's run-status check refuses their late answers.
+      // Resume and stop release them, so an answer from before is refused by the lease check too.
+      if (action !== 'pause') await releaseLeases(tx, id, now);
+      if (target === 'stopped') {
+        await activityWriter(tx, meta.seq + 1, meta.epoch, now)({ type: 'run-ended', runKind: run.config.kind, status: target });
+      }
+      return { value: target, changed: true };
+    });
+  }
+
+  /**
+   * Puts the failed and unvisited cell jobs of an area run back to pending and the run
+   * back to running, in one transaction. At most one area run is active, as for createRun.
+   */
+  retryMissingCells(id: RunId, now: number): Promise<number> {
+    return this.mutate(['runs', 'jobs'], async (tx) => {
+      const run = await req<Run | undefined>(tx.store('runs').get(id));
+      if (run === undefined) throw new LedgerRefusal({ code: 'not_found', message: `no run ${id}` });
+      if (run.config.kind !== 'area') throw new LedgerRefusal({ code: 'invalid', message: `run ${id} is not an area run` });
+      const other = (await req<Run[]>(tx.store('runs').getAll())).find((r) => r.id !== id && r.config.kind === 'area' && ACTIVE_STATUSES.has(r.status));
+      if (other !== undefined) throw new LedgerRefusal({ code: 'conflict', message: `another area run is already ${other.status}` });
+      // Like resume: leases kept by a pause go back to pending, so an answer from before is refused.
+      if (run.status !== 'running') await releaseLeases(tx, id, now);
+      const jobs = await req<JobRow[]>(tx.store('jobs').index('byRun').getAll(id));
+      let requeued = 0;
+      for (const job of jobs) {
+        if (job.input.kind !== 'cell') continue;
+        if (job.state.tag === 'failed') {
+          await req(tx.store('jobs').put({ ...job, attempt: 0, lease: null, state: { tag: 'pending', notBefore: now }, updatedAt: now }));
+          requeued++;
+        } else if (job.state.tag === 'pending') {
+          requeued++;
+        }
+      }
+      if (requeued === 0) return { value: 0, changed: false };
+      if (run.status !== 'running') await req(tx.store('runs').put({ ...run, status: 'running', endedAt: null }));
+      return { value: requeued, changed: true };
+    });
+  }
+
+  /** "Delete all": rows, jobs, runs, reviews and activity go, and the epoch goes up, in one transaction. */
+  clear(resetSettings: boolean): Promise<Epoch> {
+    return this.mutate(['runs', 'jobs', 'places', 'reviews', 'activity', 'settings', 'observations'], async (tx, meta) => {
+      const stores: StoreName[] = ['runs', 'jobs', 'places', 'reviews', 'activity', 'observations'];
+      if (resetSettings) stores.push('settings');
+      for (const s of stores) await req(tx.store(s).clear());
+      const next = toEpoch(meta.epoch + 1);
+      return { value: next, changed: true, epoch: next };
+    });
+  }
+
+  /** Places seen by the content script, accepted only for a running manual run of the current epoch. */
+  sightings(e: Epoch, id: RunId, patches: readonly PlacePatch[], now: number): Promise<number> {
+    return this.mutate(['runs', 'places', 'activity'], async (tx, meta) => {
+      if (e !== meta.epoch) throw new LedgerRefusal({ code: 'stale_epoch', message: `epoch ${e} is not ${meta.epoch}` });
+      const run = await req<Run | undefined>(tx.store('runs').get(id));
+      if (run === undefined || run.config.kind !== 'manual' || run.status !== 'running') {
+        throw new LedgerRefusal({ code: 'conflict', message: `run ${id} is not a running manual run` });
+      }
+      let created = 0;
+      let firstTitle: string | null = null;
+      for (const p of patches) {
+        const r = await upsertPlace(tx, p, meta.epoch, now, true);
+        if (r.created) {
+          created++;
+          firstTitle ??= r.place.title ?? r.place.key;
+        }
+      }
+      if (firstTitle !== null) {
+        await activityWriter(tx, meta.seq + 1, meta.epoch, now)({ type: 'place-found', title: firstTitle, count: created });
+      }
+      return { value: created, changed: patches.length > 0 };
+    });
+  }
+
+  /** Adds imported places. Existing keys are duplicates and stay untouched. */
+  importPlaces(patches: readonly PlacePatch[], now: number): Promise<{ added: number; duplicates: number }> {
+    return this.mutate(['places'], async (tx, meta) => {
+      let added = 0;
+      let duplicates = 0;
+      for (const p of patches) {
+        if ((await req(tx.store('places').count(p.key))) > 0) {
+          duplicates++;
+          continue;
+        }
+        await req(tx.store('places').add(mergePlace(null, p, meta.epoch, now).place));
+        added++;
+      }
+      return { value: { added, duplicates }, changed: added > 0 };
+    });
+  }
+
+  /** Removes places first seen before `cutoff`, with their reviews and observations. */
+  cleanup(cutoff: number, onlyWithEmail: boolean): Promise<number> {
+    return this.mutate(['places', 'reviews', 'observations'], async (tx) => {
+      const places = await req<Place[]>(tx.store('places').getAll());
+      let removed = 0;
+      for (const p of places) {
+        if (p.firstSeenAt >= cutoff) continue;
+        if (onlyWithEmail && (p.emails === null || p.emails.length === 0)) continue;
+        await req(tx.store('places').delete(p.key));
+        for (const k of await req(tx.store('reviews').index('byPlace').getAllKeys(p.key))) await req(tx.store('reviews').delete(k));
+        for (const k of await req(tx.store('observations').index('byPlace').getAllKeys(p.key))) await req(tx.store('observations').delete(k));
+        removed++;
+      }
+      return { value: removed, changed: removed > 0 };
+    });
+  }
+
+  saveSettings(settings: Settings): Promise<Settings> {
+    return this.mutate(['settings'], async (tx) => {
+      const row: SettingsRow = { k: 'settings', value: settings };
+      await req(tx.store('settings').put(row));
+      return { value: settings, changed: true };
+    });
+  }
+}
+
+// ---- helpers inside a transaction -------------------------------------------
+
+const initialMeta = (): MetaRow => ({ k: 'meta', epoch: toEpoch(0), life: 0, seq: 0 });
+
+function readMeta(tx: Tx): Promise<MetaRow | undefined> {
+  return req<MetaRow | undefined>(tx.store('meta').get('meta'));
+}
+
+async function mustMeta(tx: Tx): Promise<MetaRow> {
+  return (await readMeta(tx)) ?? initialMeta();
+}
+
+async function readSettings(tx: Tx): Promise<Settings> {
+  const row = await req<SettingsRow | undefined>(tx.store('settings').get('settings'));
+  if (row === undefined) return DEFAULT_SETTINGS;
+  return { ...row.value, maps: { ...DEFAULT_MAPS_LOCALE, ...row.value.maps } };
+}
+
+function refused(reason: 'epoch' | 'lease' | 'run'): { value: CommitResult; changed: false } {
+  return { value: { tag: 'refused', reason }, changed: false };
+}
+
+function newJob(id: JobId, run: RunId, e: Epoch, input: JobInput, now: number): JobRow {
+  return {
+    id,
+    runId: run,
+    epoch: e,
+    input,
+    cursor: null,
+    attempt: 0,
+    yielded: 0,
+    state: { tag: 'pending', notBefore: now },
+    updatedAt: now,
+    lease: null,
+    lastOutcome: null,
+    carried: 0,
+  };
+}
+
+/** Where an area run searched, for every place a cell of it finds. The merge sets it only when absent. */
+function areaStamp(run: Run, kind: JobKind): SearchStamp | null {
+  if (kind !== 'cell' || run.config.kind !== 'area') return null;
+  return { runId: run.id, shape: run.config.shape };
+}
+
+function toPending(job: JobRow, now: number): JobRow {
+  return { ...job, lease: null, state: { tag: 'pending', notBefore: now }, updatedAt: now };
+}
+
+function applyDecision(job: JobRow, d: Decision, outcome: Outcome, units: { yielded: number; carried: number }, now: number): JobRow {
+  const base = { ...job, lease: null, lastOutcome: outcome, yielded: job.yielded + units.yielded, carried: job.carried + units.carried, updatedAt: now };
+  switch (d.tag) {
+    case 'done':
+      return { ...base, attempt: 0, state: { tag: 'done', outcome } };
+    case 'continue':
+      return { ...base, attempt: 0, cursor: d.cursor, state: { tag: 'pending', notBefore: now } };
+    case 'retry':
+      return { ...base, attempt: d.attempt, state: { tag: 'pending', notBefore: d.notBefore } };
+    case 'fail':
+      return { ...base, attempt: d.attempt, state: { tag: 'failed', outcome, retryable: d.retryable } };
+    case 'pause-run':
+      return { ...base, state: { tag: 'pending', notBefore: now } };
+  }
+}
+
+function nextStatus(from: RunStatus, action: RunAction): RunStatus | null {
+  switch (action) {
+    case 'pause':
+      return from === 'running' || from === 'paused' ? 'paused' : null;
+    case 'resume':
+      return from === 'running' || from === 'paused' ? 'running' : null;
+    case 'stop':
+      return from === 'done' ? 'done' : 'stopped';
+  }
+}
+
+async function releaseLeases(tx: Tx, id: RunId, now: number): Promise<void> {
+  const leased = await req<JobRow[]>(tx.store('jobs').index('byRunTag').getAll([id, 'leased']));
+  for (const job of leased) await req(tx.store('jobs').put(toPending(job, now)));
+}
+
+async function openJobs(tx: Tx, id: RunId): Promise<number> {
+  const idx = tx.store('jobs').index('byRunTag');
+  const [pending, leased] = await Promise.all([req(idx.count([id, 'pending'])), req(idx.count([id, 'leased']))]);
+  return pending + leased;
+}
+
+function activityWriter(tx: Tx, seq: number, e: Epoch, at: number): (draft: ActivityDraft) => Promise<void> {
+  return async (draft) => {
+    const row: Activity = { ...draft, seq, epoch: e, at };
+    await req(tx.store('activity').add(row));
+  };
+}
+
+async function observe(tx: Tx, run: RunId, patches: readonly PlacePatch[], now: number): Promise<void> {
+  const s = tx.store('observations');
+  for (const key of new Set(patches.map((p) => p.key))) {
+    if ((await req(s.count([run, key]))) > 0) continue;
+    const row: ObservationRow = { runId: run, placeKey: key, observedAt: now };
+    await req(s.add(row));
+  }
+}
+
+async function upsertPlace(tx: Tx, patch: PlacePatch, e: Epoch, now: number, mayCreate: boolean): Promise<MergeResult> {
+  const existing = (await req<Place | undefined>(tx.store('places').get(patch.key))) ?? null;
+  const merged = mergePlace(existing, patch, e, now);
+  if (existing === null && !mayCreate) return { ...merged, changed: false, created: false, newEmails: 0 };
+  if (merged.changed) await req(tx.store('places').put(merged.place));
+  return merged;
+}
+
+/** Saves new reviews (a known one changes nothing) and refreshes each touched place's review fields. */
+async function saveReviews(tx: Tx, drafts: readonly ReviewDraft[], e: Epoch, now: number): Promise<number> {
+  const byPlace = new Map<PlaceKey, ReviewDraft[]>();
+  for (const d of drafts) byPlace.set(d.placeKey, [...(byPlace.get(d.placeKey) ?? []), d]);
+  let inserted = 0;
+  for (const [key, list] of byPlace) {
+    const place = await req<Place | undefined>(tx.store('places').get(key));
+    if (place === undefined) continue;
+    let newest: Review | null = place.newestReviewId === null ? null : ((await req<Review | undefined>(tx.store('reviews').get([key, place.newestReviewId]))) ?? null);
+    let added = 0;
+    for (const d of list) {
+      if ((await req(tx.store('reviews').count([d.placeKey, d.reviewId]))) > 0) continue;
+      const row: Review = { ...d, epoch: e, fetchedAt: d.fetchedAt ?? now };
+      await req(tx.store('reviews').add(row));
+      added++;
+      if (newest === null || reviewTime(row) > reviewTime(newest)) newest = row;
+    }
+    if (added === 0) continue;
+    inserted += added;
+    const count = await req(tx.store('reviews').index('byPlace').count(key));
+    const newestId: ReviewId | null = newest?.reviewId ?? null;
+    await req(tx.store('places').put({ ...place, reviewsFetched: count, newestReviewId: newestId, updatedAt: now }));
+  }
+  return inserted;
+}
+
+/** When a review last changed: an edited review may have no publication date. */
+const reviewTime = (r: Review): number => Math.max(r.publishedAt ?? -Infinity, r.editedAt ?? -Infinity);
+
+function eachCursor(r: IDBRequest<IDBCursorWithValue | null>, visit: (c: IDBCursorWithValue) => boolean): Promise<void> {
+  return new Promise((resolve, reject) => {
+    r.onerror = () => reject(r.error ?? new Error('cursor failed'));
+    r.onsuccess = () => {
+      const c = r.result;
+      if (c === null || !visit(c)) return resolve();
+      c.continue();
+    };
+  });
+}
+
+/** Rows per key of an index whose keys are place keys. */
+function countByKey(index: IDBIndex): Promise<Map<PlaceKey, number>> {
+  return new Promise((resolve, reject) => {
+    const counts = new Map<PlaceKey, number>();
+    const r = index.openKeyCursor();
+    r.onerror = () => reject(r.error ?? new Error('cursor failed'));
+    r.onsuccess = () => {
+      const c = r.result;
+      if (c === null) return resolve(counts);
+      const k = parsePlaceKey(c.key);
+      if (k !== null) counts.set(k, (counts.get(k) ?? 0) + 1);
+      c.continue();
+    };
+  });
+}

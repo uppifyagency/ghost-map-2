@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="352" viewBox="0 0 1080 352" role="img" aria-labelledby="title desc">
+<title id="title">Dalla ricerca al CSV in tre passaggi</title>
+<desc id="desc">Esempio illustrativo. La ricerca di bar entro due chilometri trova tre attività nell’area. Il file CSV contiene tre righe di dati.</desc>
+<defs>
+ <style>
+ text{font:20px Arial,Helvetica,sans-serif;fill:#173354}
+ .label{font-weight:bold;font-size:25px;letter-spacing:-.6px}
+ .num{fill:#1564c7;font-weight:bold}
+ .body{font-size:19px}
+ .trace{fill:none;stroke:#0865d7;stroke-width:4;stroke-linecap:round}
+ @media(prefers-reduced-motion:no-preference){
+ .ring{transform-origin:176px 160px;animation:zone 9s infinite}
+ .r1,.r2,.r3,.file{animation:appear 9s infinite both}
+ .r1{animation-delay:1.6s}.r2{animation-delay:2.2s}.r3{animation-delay:2.8s}.file{animation-delay:4s}
+ .bar{animation:progress 9s infinite}
+ @keyframes zone{0%{transform:scale(.76)}20%,100%{transform:scale(1)}}
+ @keyframes appear{0%{opacity:.62;transform:translateY(7px)}8%,85%{opacity:1;transform:translateY(0)}100%{opacity:.62}}
+ @keyframes progress{0%{stroke-dashoffset:950}60%,100%{stroke-dashoffset:0}}
+ }
+ </style>
+ <g id="dot"><circle r="10" fill="#115fcb" stroke="white" stroke-width="3"/></g>
+ <g id="row">
+   <rect x="416" y="-19" width="248" height="38" rx="9" fill="#fff" stroke="#ccdaed"/>
+   <circle cx="439" r="11" fill="#b9f4e3"/><path d="M434 0l4 4 7-8" fill="none" stroke="#08735f" stroke-width="2.5"/>
+ </g>
+</defs>
+<rect width="1080" height="352" rx="24" fill="#f1f6fc"/>
+<path d="M359 38V285M721 38V285" stroke="#cbdbee"/>
+<text x="35" y="52" class="label"><tspan class="num">01</tspan>   Scegli l’area</text>
+<text x="395" y="52" class="label"><tspan class="num">02</tspan>   Controlla le schede</text>
+<text x="755" y="52" class="label"><tspan class="num">03</tspan>   Esporta</text>
+<g stroke="#c3d6ec" stroke-width="4" fill="none">
+ <path d="M69 121L280 191M123 78L88 221M215 79L161 237M79 199L278 125M239 105L266 216"/>
+</g>
+<circle class="ring" cx="176" cy="160" r="77" fill="#378afb" fill-opacity=".12" stroke="#1465ce" stroke-width="2" stroke-dasharray="5 4"/>
+<use href="#dot" x="141" y="128"/><use href="#dot" x="162" y="189"/><use href="#dot" x="210" y="159"/>
+<circle cx="265" cy="104" r="8" fill="#98aabd"/>
+<g class="r1"><use href="#row" y="110"/><text x="464" y="117">Bar Sole</text></g>
+<g class="r2"><use href="#row" y="160"/><text x="464" y="167">Bar Luna</text></g>
+<g class="r3"><use href="#row" y="210"/><text x="464" y="217">Bar Porto</text></g>
+<g class="file">
+ <path d="M847 86H930L963 119V230H847Z" fill="#fff" stroke="#1968ce" stroke-width="3" stroke-linejoin="round"/>
+ <path d="M930 86V119H963" fill="#deedff" stroke="#1968ce" stroke-width="3"/>
+ <rect x="818" y="112" width="92" height="40" rx="8" fill="#0b7461"/>
+ <text x="842" y="139" style="fill:white;font-weight:bold">CSV</text>
+ <path d="M867 172H942M867 190H942M867 208H942" class="trace"/>
+</g>
+<g text-anchor="middle">
+ <text x="180" y="274" class="body">“bar” entro 2 km</text>
+ <text x="540" y="274" class="body">3 attività nel raggio</text>
+ <text x="900" y="274" class="body">3 righe in Places CSV</text>
+</g>
+<path d="M65 314H1015" stroke="#cfdef2" stroke-width="4"/>
+<path d="M65 314H1015" class="trace bar" stroke-dasharray="950"/>
+</svg>
