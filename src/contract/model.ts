@@ -43,8 +43,8 @@ export type RunConfig =
       readonly spacingKm: number;
       readonly keywords: readonly [string, ...string[]];
     }
-  | { readonly kind: 'enrich'; readonly scope: 'missing-phone-or-website' }
-  | { readonly kind: 'reviews'; readonly perPlace: number; readonly scope: 'all' | 'without-reviews' }
+  | { readonly kind: 'enrich'; readonly scope: 'missing-phone-or-website' | 'refresh' }
+  | { readonly kind: 'reviews'; readonly perPlace: number; readonly scope: 'all' | 'without-reviews' | 'history' }
   | { readonly kind: 'email'; readonly scope: 'pending' | 'retry-failed' }
   | { readonly kind: 'restore'; readonly fileName: string; readonly declaredRows: number };
 
@@ -77,7 +77,7 @@ export type JobInput =
       readonly cell: string;
     }
   | { readonly kind: 'place'; readonly placeKey: PlaceKey }
-  | { readonly kind: 'reviews'; readonly placeKey: PlaceKey; readonly limit: number }
+  | { readonly kind: 'reviews'; readonly placeKey: PlaceKey; readonly limit: number; readonly history?: boolean }
   | { readonly kind: 'site-email'; readonly placeKey: PlaceKey; readonly website: string }
   | { readonly kind: 'restore-batch'; readonly places: readonly PlacePatch[]; readonly reviews: readonly ReviewDraft[] };
 
@@ -97,6 +97,8 @@ export type Job<K extends JobKind = JobKind> = {
   readonly input: JobInputOf<K>;
   /** Where the next step starts. A job that dies mid-way resumes here. */
   readonly cursor: string | null;
+  /** Distinct reviews and page tokens already committed during a history download. */
+  readonly historyProgress?: { readonly ids: readonly ReviewId[]; readonly cursors: readonly string[] };
   readonly attempt: number;
   /** Units saved so far by this job (places for a cell, reviews for a reviews job, emails for a site). */
   readonly yielded: number;
@@ -107,6 +109,12 @@ export type Job<K extends JobKind = JobKind> = {
 // ---- Places -----------------------------------------------------------------
 
 export type EmailStatus = 'none' | 'found' | 'no_email' | 'error' | 'blocked';
+
+export type EmailContact = {
+  readonly address: string;
+  readonly kind: 'generic' | 'likely_personal' | 'pec' | 'uncertain';
+  readonly sourceUrl: string | null;
+};
 
 export type Social = {
   readonly facebook: string | null;
@@ -120,7 +128,7 @@ export type SearchStamp = { readonly runId: RunId; readonly shape: AreaShape };
 
 /**
  * Every field a source can fill. `null` means "not known yet".
- * Merge rule (same as today): a patch fills empty fields and never overwrites a known value.
+ * Except for explicit Maps refreshes, a patch fills empty fields and never overwrites a known value.
  */
 export type PlaceFields = {
   title: string | null;
@@ -180,6 +188,7 @@ export type Place = Readonly<PlaceFields> & {
   readonly firstSeenAt: number;
   readonly updatedAt: number;
   readonly stamp: SearchStamp | null;
+  readonly emailContacts?: readonly EmailContact[];
   readonly emailStatus: EmailStatus;
   readonly emailCheckedAt: number | null;
   /** Reviews saved for this place, and the newest one, so the next pass stops at the first known review. */
@@ -187,9 +196,10 @@ export type Place = Readonly<PlaceFields> & {
   readonly newestReviewId: ReviewId | null;
 };
 
-/** What a source hands in. The engine merges it under the fill-only rule. */
+/** What a source hands in. The engine merges it under the run's merge rule. */
 export type PlacePatch = { readonly key: PlaceKey; readonly source: 'maps' | 'import' } & Partial<Readonly<PlaceFields>> & {
     readonly stamp?: SearchStamp;
+    readonly emailContacts?: readonly EmailContact[];
     readonly emailStatus?: EmailStatus;
     /** Only a restore sets these, so a backup gives back the original times. */
     readonly firstSeenAt?: number;
@@ -345,13 +355,17 @@ export type MapsCountry = keyof typeof MAPS_COUNTRIES;
 export type MapsLocale = { readonly language: MapsLanguage; readonly country: MapsCountry };
 export const DEFAULT_MAPS_LOCALE: MapsLocale = { language: 'it', country: 'it' };
 
+export type UiLanguage = 'en' | 'it';
+
 export type Settings = {
+  readonly uiLanguage: UiLanguage;
   readonly email: { readonly requestsPerMinute: number; readonly concurrency: number; readonly timeoutMs: number };
   readonly maps: { readonly minGapMs: number; readonly concurrency: number } & MapsLocale;
   readonly reviews: { readonly perPlace: number; readonly collectAuthorName: boolean };
 };
 
 export const DEFAULT_SETTINGS: Settings = {
+  uiLanguage: 'en',
   email: { requestsPerMinute: 30, concurrency: 5, timeoutMs: 30_000 },
   maps: { minGapMs: 1_500, concurrency: 1, ...DEFAULT_MAPS_LOCALE },
   reviews: { perPlace: 50, collectAuthorName: false },

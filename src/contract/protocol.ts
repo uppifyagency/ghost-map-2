@@ -3,6 +3,7 @@
 // The panel holds no state of its own beyond unsaved form drafts. It sends a
 // Command, and it redraws from a Snapshot every time the worker says "changed".
 import type { Epoch, PlaceKey, RunId } from './ids';
+import type { LibraryFilter, LibraryPage } from './library';
 import type { Activity, Bounds, JobKind, LatLon, Outcome, PlacePatch, Run, RunConfig, Settings } from './model';
 
 // ---- Commands ----------------------------------------------------------------
@@ -10,6 +11,7 @@ import type { Activity, Bounds, JobKind, LatLon, Outcome, PlacePatch, Run, RunCo
 export type ExportFormat = 'places-csv' | 'emails-md' | 'places-json' | 'reviews-csv' | 'reviews-jsonl' | 'failed-csv' | 'backup-jsonl';
 
 export type Command =
+  | { readonly type: 'library'; readonly filter: LibraryFilter; readonly page: number }
   | { readonly type: 'snapshot' }
   | { readonly type: 'start-run'; readonly config: RunConfig }
   | { readonly type: 'pause-run'; readonly runId: RunId }
@@ -25,7 +27,7 @@ export type Command =
   | { readonly type: 'watch-state' }
   | { readonly type: 'geocode'; readonly query: string }
   | { readonly type: 'import-websites'; readonly fileName: string; readonly hosts: readonly string[] }
-  | { readonly type: 'export'; readonly format: ExportFormat }
+  | { readonly type: 'export'; readonly format: ExportFormat; readonly filter?: LibraryFilter }
   | { readonly type: 'restore-backup'; readonly fileName: string; readonly text: string }
   | { readonly type: 'save-settings'; readonly settings: Settings }
   | { readonly type: 'cleanup'; readonly olderThanDays: number; readonly onlyWithEmail: boolean }
@@ -73,6 +75,7 @@ export type ExportFile = {
 
 export type CommandResult = {
   snapshot: Snapshot;
+  library: LibraryPage;
   'start-run': { runId: RunId };
   'pause-run': { status: Run['status'] };
   'resume-run': { status: Run['status'] };

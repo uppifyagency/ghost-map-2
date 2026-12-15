@@ -57,37 +57,49 @@ chrome.runtime.onMessage.addListener((message: unknown, _sender, sendResponse: (
 
 // ---- manual monitoring -------------------------------------------------------
 
-function ask<T>(command: Command): Promise<Reply<T> | null> {
+async function ask<T>(command: Command): Promise<Reply<T> | null> {
   const envelope: Envelope = { gm2: 1, command };
-  return chrome.runtime.sendMessage<Envelope, Reply<T>>(envelope).catch(() => null);
+  try {
+    return await chrome.runtime.sendMessage<Envelope, Reply<T>>(envelope);
+  } catch {
+    return null;
+  }
 }
 
+const { port1: bridge, port2 } = new MessageChannel();
+window.postMessage(BRIDGE_MARK, window.location.origin, [port2]);
 let watch: Watch | null = null;
+let interval = 0;
+let revision = 0;
 
 const outbox = new Outbox(async (w: Watch, places: readonly PlacePatch[]) => {
   const reply = await ask<{ accepted: number }>({ type: 'sightings', epoch: w.epoch, runId: w.runId, places });
   return reply?.ok === true;
 });
 
-const tellMain = (on: boolean): void => {
-  const message: ToMain = { [BRIDGE_MARK]: 1, to: 'main', watch: on };
-  window.postMessage(message, window.location.origin);
-};
-
-async function refresh(): Promise<void> {
-  const reply = await ask<{ epoch: Watch['epoch']; runId: Watch['runId'] | null }>({ type: 'watch-state' });
-  if (reply === null || !reply.ok) return;
-  const { epoch, runId } = reply.value;
-  watch = runId === null ? null : { epoch, runId };
-  tellMain(watch !== null);
-  await outbox.flush(watch);
+function update(next: Watch | null): void {
+  if (interval === 0 || watch?.runId !== next?.runId || watch?.epoch !== next?.epoch) {
+    watch = next;
+    interval++;
+    const message: ToMain = { interval: watch === null ? null : interval };
+    bridge.postMessage(message);
+  }
+  void outbox.flush(watch);
 }
 
-window.addEventListener('message', (event: MessageEvent<unknown>) => {
-  if (event.source !== window || !isToIsolated(event.data) || watch === null) return;
+async function refresh(): Promise<void> {
+  const request = ++revision;
+  const reply = await ask<{ epoch: Watch['epoch']; runId: Watch['runId'] | null }>({ type: 'watch-state' });
+  if (request !== revision) return;
+  if (!reply?.ok || reply.value.runId === null) return update(null);
+  update({ epoch: reply.value.epoch, runId: reply.value.runId });
+}
+
+bridge.onmessage = (event: MessageEvent<unknown>) => {
+  if (watch === null || !isToIsolated(event.data) || event.data.interval !== interval) return;
   outbox.add(sightingsOf(event.data.text));
   void outbox.flush(watch);
-});
+};
 
 function listen(): void {
   let port: chrome.runtime.Port;
@@ -100,10 +112,14 @@ function listen(): void {
     if (typeof m === 'object' && m !== null && 'type' in m && m.type === 'changed') void refresh();
   });
   // The worker went away: ask again when it is back.
-  port.onDisconnect.addListener(() => setTimeout(() => {
-    listen();
-    void refresh();
-  }, 2_000));
+  port.onDisconnect.addListener(() => {
+    revision++;
+    update(null);
+    setTimeout(() => {
+      listen();
+      void refresh();
+    }, 2_000);
+  });
 }
 
 listen();

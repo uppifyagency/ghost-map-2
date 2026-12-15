@@ -2,6 +2,7 @@
 // through ctx.gate.site with a deadline inside the business budget; nothing here
 // touches the network, a tab or storage.
 import type { KindHandler, Outcome, PlacePatch, Refusal, SitePage, Step, StepContext, Job, EmailStatus } from '../contract';
+import { contactsFor } from './contacts';
 import { classifyPage } from './challenge';
 import { isOwnDomainAddress, rankEmails } from './emailRules';
 import { addPage, NO_FACTS, readPage, type SiteFacts } from './extract';
@@ -47,7 +48,7 @@ function troubleOfRefusal(r: Refusal): Trouble {
     case 'not_found':
       return { outcome: 'not_found', kind: 'gone', retryAfterMs: null };
     case 'forbidden':
-      return { outcome: 'forbidden', kind: 'gone', retryAfterMs: null };
+      return { outcome: 'forbidden', kind: 'blocked', retryAfterMs: null };
     case 'network':
     case 'deadline':
     case 'html':
@@ -70,6 +71,7 @@ function troubleOfPage(page: SitePage): Trouble | null {
     case 'server_error':
       return { outcome: 'network', kind: 'broken', retryAfterMs: null };
     case 'refused':
+      if (page.status === 401 || page.status === 403) return { outcome: 'forbidden', kind: 'blocked', retryAfterMs: null };
       return { outcome: 'html', kind: 'broken', retryAfterMs: null };
   }
 }
@@ -142,6 +144,7 @@ function finish(job: Job<'site-email'>, title: string, subject: string, site: Si
     key: job.input.placeKey,
     source: job.input.placeKey.startsWith('import:') ? 'import' : 'maps',
     emails: emails.length > 0 ? emails : null,
+    emailContacts: contactsFor(emails, ranked.pec, facts.sources),
     pec: ranked.pec.length > 0 ? ranked.pec : null,
     social,
     partitaIva: facts.partitaIva,
@@ -150,12 +153,12 @@ function finish(job: Job<'site-email'>, title: string, subject: string, site: Si
   });
   const base = { reviews: [], spawn: [] } as const;
 
-  if (emails.length > 0) {
+  if (emails.length > 0 || ranked.pec.length > 0) {
     return {
       ...base,
       outcome: 'ok',
       places: [patch('found')],
-      events: [{ type: 'email-found', title, count: emails.length }],
+      events: [{ type: 'email-found', title, count: emails.length + ranked.pec.length }],
       next: { tag: 'done' },
     };
   }
@@ -177,7 +180,7 @@ function finish(job: Job<'site-email'>, title: string, subject: string, site: Si
     outcome: trouble.outcome,
     places: [patch(trouble.kind === 'blocked' ? 'blocked' : 'error')],
     events: [{ type: 'job-failed', jobKind: 'site-email', subject, outcome: trouble.outcome }],
-    next: { tag: 'fail', retryable: trouble.kind !== 'gone' },
+    next: { tag: 'fail', retryable: trouble.kind !== 'gone' && trouble.outcome !== 'forbidden' },
   };
 }
 
@@ -251,7 +254,8 @@ async function visit(job: Job<'site-email'>, ctx: StepContext): Promise<Step> {
         end = outOfTime;
         break;
       }
-      // A missing or broken page is normal for guessed paths; a block or a cooldown ends the visit.
+      // Guessed paths often return 404. Remember a real read failure while trying the rest.
+      if (answer.trouble.kind === 'broken') end = { tag: 'cut', trouble: answer.trouble };
       if (answer.trouble.kind === 'transient' || answer.trouble.kind === 'blocked') {
         end = { tag: 'cut', trouble: answer.trouble };
         break;

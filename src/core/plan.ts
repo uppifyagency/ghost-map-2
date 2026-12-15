@@ -1,3 +1,4 @@
+import { sameSite } from './site-identity';
 // What a new run has to do: validation of its config and the jobs it starts with.
 import type { AreaShape, Bounds, JobInput, LatLon, Place, PlaceKey, RunConfig } from '../contract';
 import { areaGrid, CELL_ZOOM, COVERING_SPACING_KM, rectGrid, rectSizeKm } from './geo';
@@ -128,7 +129,8 @@ export function emailStates(places: readonly Place[], jobs: readonly JobRow[]): 
   const out = new Map<PlaceKey, EmailState>();
   for (const p of places) {
     if (p.website === null) continue;
-    const job = latest.get(p.key);
+    const last = latest.get(p.key);
+    const job = last?.input.kind === 'site-email' && sameSite(p.website, last.input.website) ? last : undefined;
     if (job?.state.tag === 'failed' && p.emailStatus !== 'found') out.set(p.key, job.state.retryable ? 'failed-retryable' : 'failed');
     else if (p.emailStatus !== 'none' || job?.state.tag === 'done') out.set(p.key, 'checked');
     else out.set(p.key, 'unchecked');
@@ -150,13 +152,13 @@ export function planner(config: RunConfig): Planner {
       }
       case 'reviews':
         return places.flatMap((p): JobInput[] =>
-          p.featureId !== null && (config.scope === 'all' || p.reviewsFetched === 0)
-            ? [{ kind: 'reviews', placeKey: p.key, limit: config.perPlace }]
+          p.featureId !== null && (config.scope !== 'without-reviews' || p.reviewsFetched === 0)
+            ? [{ kind: 'reviews', placeKey: p.key, limit: config.perPlace, ...(config.scope === 'history' ? { history: true } : {}) }]
             : [],
         );
       case 'enrich':
         return places.flatMap((p): JobInput[] =>
-          p.source === 'maps' && (p.phone === null || p.website === null) ? [{ kind: 'place', placeKey: p.key }] : [],
+          p.source === 'maps' && (config.scope === 'refresh' || p.phone === null || p.website === null) ? [{ kind: 'place', placeKey: p.key }] : [],
         );
       case 'manual':
       case 'restore':

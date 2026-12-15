@@ -1,4 +1,5 @@
 export * from './ids';
+export * from './library';
 export * from './model';
 export * from './engine';
 export * from './protocol';

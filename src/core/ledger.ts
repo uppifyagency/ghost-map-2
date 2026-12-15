@@ -1,5 +1,6 @@
 // The durable ledger. Every mutation is a named function that runs in ONE IndexedDB
 // transaction. Nothing outside this file writes to the database.
+import { sameSite, siteDomain } from './site-identity';
 import {
   DEFAULT_MAPS_LOCALE,
   DEFAULT_SETTINGS,
@@ -9,6 +10,7 @@ import {
   type Activity,
   type ActivityDraft,
   type AreaResults,
+  type AreaShape,
   type CommandError,
   type Epoch,
   type Job,
@@ -53,8 +55,10 @@ export type JobRow = Job & {
   readonly carried: number;
 };
 
-/** Rows saved before ledger code knew the Maps language and country lack them. */
-type StoredSettings = Omit<Settings, 'maps'> & { readonly maps: Omit<Settings['maps'], 'language' | 'country'> & Partial<MapsLocale> };
+/** Older rows can lack either the Maps locale or the panel language. */
+type StoredSettings = Omit<Settings, 'maps' | 'uiLanguage'> & Partial<Pick<Settings, 'uiLanguage'>> & {
+  readonly maps: Omit<Settings['maps'], 'language' | 'country'> & Partial<MapsLocale>;
+};
 type SettingsRow = { readonly k: 'settings'; readonly value: StoredSettings };
 
 const STORES = ['meta', 'runs', 'jobs', 'places', 'reviews', 'activity', 'settings', 'observations'] as const;
@@ -102,9 +106,10 @@ function emptyFields(): PlaceFields {
   };
 }
 
-function fill<K extends FillField>(target: PlaceFields, patch: Partial<Readonly<PlaceFields>>, k: K): boolean {
+function fill<K extends FillField>(target: PlaceFields, patch: Partial<Readonly<PlaceFields>>, k: K, refresh: boolean): boolean {
   const v = patch[k];
-  if (target[k] !== null || v === undefined || v === null) return false;
+  if (v === undefined || v === null || (!refresh && target[k] !== null)) return false;
+  if (refresh && ((typeof v === 'string' && !v.trim()) || (Array.isArray(v) && !v.length) || v === target[k])) return false;
   target[k] = v;
   return true;
 }
@@ -124,16 +129,45 @@ function union(known: readonly string[] | null, incoming: readonly string[] | nu
 
 export type MergeResult = { readonly place: Place; readonly changed: boolean; readonly created: boolean; readonly newEmails: number };
 
+function withoutSite(patch: PlacePatch): PlacePatch {
+  const {
+    website, websiteDomain, emails, pec, social, partitaIva, codiceFiscale,
+    emailContacts, emailStatus, emailCheckedAt, ...independent
+  } = patch;
+  return independent;
+}
+
 /**
- * Fill-only merge. A patch fills null fields and never overwrites a known value.
+ * Default fill-only merge. A patch fills null fields and never overwrites a known value.
  * Exceptions: `emailStatus` replaces, `emails` and `pec` are unioned, `stamp` is set only if absent.
  */
-export function mergePlace(existing: Place | null, patch: PlacePatch, epoch: Epoch, now: number): MergeResult {
+export function mergePlace(existing: Place | null, patch: PlacePatch, epoch: Epoch, now: number, refresh = false): MergeResult {
   const fields: PlaceFields = existing === null ? emptyFields() : pickFields(existing);
+  const current = siteDomain(fields.website) ?? siteDomain(fields.websiteDomain);
+  const website = siteDomain(patch.website);
+  const incoming = website ?? siteDomain(patch.websiteDomain);
+  const domain = refresh ? website : null;
+  // Only a refresh with a usable URL can move the place to a different host.
+  if (domain === null && current !== null && incoming !== null && current !== incoming) {
+    patch = withoutSite(patch);
+  }
+  const switched = domain !== null && (current !== null || fields.website !== null) && current !== domain;
+  if (switched) {
+    fields.emails = null;
+    fields.pec = null;
+    fields.social = null;
+    fields.partitaIva = null;
+    fields.codiceFiscale = null;
+  }
   let changed = existing === null;
   for (const k of PLACE_FIELDS) {
     if (k === 'emails' || k === 'pec') continue;
-    if (fill(fields, patch, k)) changed = true;
+    if (refresh && (k === 'websiteDomain' || (k === 'website' && domain === null))) continue;
+    if (fill(fields, patch, k, refresh)) changed = true;
+  }
+  if (domain !== null && fields.websiteDomain !== domain) {
+    fields.websiteDomain = domain;
+    changed = true;
   }
   const emails = union(fields.emails, patch.emails);
   const pec = union(fields.pec, patch.pec);
@@ -141,10 +175,24 @@ export function mergePlace(existing: Place | null, patch: PlacePatch, epoch: Epo
   fields.pec = pec.list;
   if (emails.added > 0 || pec.added > 0) changed = true;
 
+  let emailContacts = switched ? undefined : existing?.emailContacts;
+  if (patch.emailContacts?.length) {
+    const contacts = new Map(emailContacts?.map((c) => [c.address, c]));
+    const retained = new Set([...(fields.emails ?? []), ...(fields.pec ?? [])]);
+    for (const contact of patch.emailContacts) {
+      if (!retained.has(contact.address)) continue;
+      const previous = contacts.get(contact.address);
+      if (previous && (previous.sourceUrl !== null || contact.sourceUrl === null)) continue;
+      contacts.set(contact.address, contact);
+      changed = true;
+    }
+    if (contacts.size) emailContacts = [...contacts.values()];
+  }
+
   const stamp = existing?.stamp ?? patch.stamp ?? null;
   if (existing !== null && existing.stamp === null && stamp !== null) changed = true;
-  const emailStatus = patch.emailStatus ?? existing?.emailStatus ?? 'none';
-  const emailCheckedAt = patch.emailStatus !== undefined ? (patch.emailCheckedAt ?? now) : (existing?.emailCheckedAt ?? patch.emailCheckedAt ?? null);
+  const emailStatus = patch.emailStatus ?? (switched ? 'none' : existing?.emailStatus) ?? 'none';
+  const emailCheckedAt = patch.emailStatus !== undefined ? (patch.emailCheckedAt ?? now) : switched ? null : (existing?.emailCheckedAt ?? patch.emailCheckedAt ?? null);
   if (patch.emailStatus !== undefined) changed = true;
 
   const place: Place = {
@@ -155,6 +203,7 @@ export function mergePlace(existing: Place | null, patch: PlacePatch, epoch: Epo
     firstSeenAt: existing?.firstSeenAt ?? patch.firstSeenAt ?? now,
     updatedAt: changed ? now : (existing?.updatedAt ?? now),
     stamp,
+    ...(emailContacts ? { emailContacts } : {}),
     emailStatus,
     emailCheckedAt,
     reviewsFetched: existing?.reviewsFetched ?? 0,
@@ -520,6 +569,35 @@ export class Ledger {
     });
   }
 
+  /** History, matching places and optional review bodies all come from one revision. */
+  libraryRows(area: RunId | null, matches: (p: Place) => boolean, withReviews: boolean) {
+    return this.run(['runs', 'places', 'observations', 'reviews'], 'readonly', async (tx) => {
+      const runs = await req<RunRow[]>(tx.store('runs').getAll());
+      const history = runs.filter(r => r.config.kind === 'area')
+        .sort((a, b) => b.createdAt - a.createdAt)
+        .map(run => ({ run, tracked: !!run.tracksObservations }));
+      let candidates: readonly { place: Place; observedAt: number | null }[];
+      if (area === null) {
+        candidates = (await req<Place[]>(tx.store('places').getAll())).map(place => ({ place, observedAt: null }));
+      } else {
+        const run = runs.find(r => r.id === area);
+        if (!run) throw new LedgerRefusal({ code: 'not_found', message: 'Search no longer available' });
+        if (run.config.kind !== 'area' || !run.tracksObservations) {
+          throw new LedgerRefusal({ code: 'invalid', message: 'No observations tracked for this run' });
+        }
+        candidates = await observedPlaces(tx, area, run.config.shape);
+      }
+      const rows = candidates.filter(row => matches(row.place));
+      const reviews: Review[] = [];
+      if (withReviews) {
+        const index = tx.store('reviews').index('byPlace');
+        const groups = await Promise.all(rows.map(({ place }) => req<Review[]>(index.getAll(place.key))));
+        for (const group of groups) for (const review of group) reviews.push(review);
+      }
+      return { history, rows, reviews };
+    });
+  }
+
   /** The requested shape applies only to this read. Manual exports keep the original stamp. */
   areaResults(id: RunId): Promise<AreaResults> {
     return this.run(['runs', 'jobs', 'places', 'observations'], 'readonly', async (tx) => {
@@ -530,22 +608,10 @@ export class Ledger {
       if (!run.tracksObservations) {
         throw new LedgerRefusal({ code: 'invalid', message: `run ${id} ran before results were tracked per search` });
       }
-      const [observed, failed] = await Promise.all([
-        req<ObservationRow[]>(tx.store('observations').index('byRun').getAll(id)),
+      const [found, failed] = await Promise.all([
+        observedPlaces(tx, id, run.config.shape),
         req(tx.store('jobs').index('byRunTag').count([id, 'failed'])),
       ]);
-      const places = tx.store('places');
-      const rows = observed.length * 2 >= (await req(places.count()))
-        ? await req<Place[]>(places.getAll())
-        : await Promise.all(observed.map((o) => req<Place | undefined>(places.get(o.placeKey))));
-      const times = new Map(observed.map(o => [o.placeKey, o.observedAt]));
-      const stamp: SearchStamp = { runId: run.id, shape: run.config.shape };
-      const found: { place: Place; observedAt: number }[] = [];
-      for (const place of rows) {
-        if (!place) continue;
-        const observedAt = times.get(place.key);
-        if (observedAt !== undefined) found.push({ place: { ...place, stamp }, observedAt });
-      }
       const status = run.status === 'stopped' ? 'stopped' : failed > 0 ? 'incomplete' : 'done';
       return { status, places: found };
     });
@@ -611,29 +677,69 @@ export class Ledger {
       const log = activityWriter(tx, seq, meta.epoch, c.now);
       const mayCreate = CREATING_KINDS.has(job.input.kind);
       const stamp = areaStamp(run, job.input.kind);
+      const refresh = job.input.kind === 'place' && run.config.kind === 'enrich' && run.config.scope === 'refresh';
+      const staleSite = job.input.kind === 'site-email' && !sameSite(
+        (await req<Place | undefined>(tx.store('places').get(job.input.placeKey)))?.website ?? null, job.input.website,
+      );
+      const step: Step = staleSite
+        ? { outcome: 'empty', next: { tag: 'done' }, places: [], reviews: [], spawn: [], events: [] }
+        : c.step;
       let yielded = 0;
-      for (const found of c.step.places) {
+      let firstNewTitle: string | null = null;
+      for (const found of step.places) {
         const patch = stamp === null ? found : { ...found, stamp };
-        const r = await upsertPlace(tx, patch, meta.epoch, c.now, mayCreate);
-        yielded += (r.created ? 1 : 0) + r.newEmails;
+        const r = await upsertPlace(tx, patch, meta.epoch, c.now, mayCreate, refresh);
+        if (refresh) {
+          yielded += Number(r.changed);
+          continue;
+        }
+        if (r.created) {
+          yielded++;
+          firstNewTitle ??= r.place.title;
+        }
+        if (stamp === null) yielded += r.newEmails;
       }
-      if (stamp !== null) await observe(tx, run.id, c.step.places, c.now);
-      yielded += await saveReviews(tx, c.step.reviews, meta.epoch, c.now);
+      if (stamp !== null) await observe(tx, run.id, step.places, c.now);
+      yielded += await saveReviews(tx, step.reviews, meta.epoch, c.now);
 
-      for (const [i, input] of c.step.spawn.entries()) {
+      for (const [i, input] of step.spawn.entries()) {
         await req(tx.store('jobs').add(newJob(jobId(`${job.id}.${seq}.${i}`), job.runId, meta.epoch, input, c.now)));
       }
-      for (const e of c.step.events) await log(e);
+      for (const e of step.events) {
+        if (stamp !== null && e.type === 'place-found') {
+          if (firstNewTitle !== null) await log({ ...e, title: firstNewTitle, count: yielded });
+        } else if (e.type === 'reviews-saved' && job.input.kind === 'reviews') {
+          if (yielded > 0) await log({ ...e, count: yielded });
+        } else await log(e);
+      }
 
-      const decision = c.policy.decide(job, c.step, c.now);
-      const carried = c.step.places.length + c.step.reviews.length;
-      await req(tx.store('jobs').put(applyDecision(job, decision, c.step.outcome, { yielded, carried }, c.now)));
+      const decision = c.policy.decide(job, step, c.now);
+      const carried = step.places.length + step.reviews.length;
+      const updated = applyDecision(job, decision, step.outcome, { yielded, carried }, c.now);
+      if (job.input.kind === 'reviews' && job.input.history && decision.tag === 'continue') {
+        const historyProgress = {
+          ids: [...(job.historyProgress?.ids ?? []), ...step.reviews.map((r) => r.reviewId)],
+          cursors: [...(job.historyProgress?.cursors ?? []), decision.cursor],
+        };
+        await req(tx.store('jobs').put({ ...updated, historyProgress }));
+      } else if (job.historyProgress && (decision.tag === 'done' || decision.tag === 'fail')) {
+        const { historyProgress, ...finished } = updated;
+        await req(tx.store('jobs').put(finished));
+      } else await req(tx.store('jobs').put(updated));
       if (decision.tag === 'fail') {
-        await log({ type: 'job-failed', jobKind: job.input.kind, subject: jobSubject(job.input), outcome: c.step.outcome });
+        // Exhausted throttling retries and engine timeouts can end without a handler patch.
+        if (!staleSite && job.input.kind === 'site-email' && step.places.length === 0) {
+          const key = job.input.placeKey;
+          await upsertPlace(tx, {
+            key, source: key.startsWith('import:') ? 'import' : 'maps',
+            emailStatus: BLOCKED.has(step.outcome) || step.outcome === 'forbidden' ? 'blocked' : 'error',
+          }, meta.epoch, c.now, false);
+        }
+        await log({ type: 'job-failed', jobKind: job.input.kind, subject: jobSubject(job.input), outcome: step.outcome });
       }
 
       let status: RunStatus = 'running';
-      const blockedNow = BLOCKED.has(c.step.outcome);
+      const blockedNow = BLOCKED.has(step.outcome);
       const stalled =
         blockedNow &&
         c.policy.stalled(
@@ -642,7 +748,7 @@ export class Ledger {
         );
       if (decision.tag === 'pause-run' || stalled) {
         status = 'paused';
-        await log({ type: 'blocked', outcome: c.step.outcome, host: c.host });
+        await log({ type: 'blocked', outcome: step.outcome, host: c.host });
       } else if ((await openJobs(tx, job.runId)) === 0) {
         status = 'done';
         await log({ type: 'run-ended', runKind: run.config.kind, status });
@@ -820,7 +926,7 @@ async function mustMeta(tx: Tx): Promise<MetaRow> {
 async function readSettings(tx: Tx): Promise<Settings> {
   const row = await req<SettingsRow | undefined>(tx.store('settings').get('settings'));
   if (row === undefined) return DEFAULT_SETTINGS;
-  return { ...row.value, maps: { ...DEFAULT_MAPS_LOCALE, ...row.value.maps } };
+  return { ...row.value, uiLanguage: row.value.uiLanguage === 'it' ? 'it' : 'en', maps: { ...DEFAULT_MAPS_LOCALE, ...row.value.maps } };
 }
 
 function refused(reason: 'epoch' | 'lease' | 'run'): { value: CommitResult; changed: false } {
@@ -908,9 +1014,9 @@ async function observe(tx: Tx, run: RunId, patches: readonly PlacePatch[], now: 
   }
 }
 
-async function upsertPlace(tx: Tx, patch: PlacePatch, e: Epoch, now: number, mayCreate: boolean): Promise<MergeResult> {
+async function upsertPlace(tx: Tx, patch: PlacePatch, e: Epoch, now: number, mayCreate: boolean, refresh = false): Promise<MergeResult> {
   const existing = (await req<Place | undefined>(tx.store('places').get(patch.key))) ?? null;
-  const merged = mergePlace(existing, patch, e, now);
+  const merged = mergePlace(existing, patch, e, now, refresh);
   if (existing === null && !mayCreate) return { ...merged, changed: false, created: false, newEmails: 0 };
   if (merged.changed) await req(tx.store('places').put(merged.place));
   return merged;
@@ -970,4 +1076,21 @@ function countByKey(index: IDBIndex): Promise<Map<PlaceKey, number>> {
       c.continue();
     };
   });
+}
+
+async function observedPlaces(tx: Tx, id: RunId, shape: AreaShape): Promise<AreaResults['places']> {
+  const observed = await req<ObservationRow[]>(tx.store('observations').index('byRun').getAll(id));
+  const places = tx.store('places');
+  const rows = observed.length * 2 >= (await req(places.count()))
+    ? await req<Place[]>(places.getAll())
+    : await Promise.all(observed.map((o) => req<Place | undefined>(places.get(o.placeKey))));
+  const times = new Map(observed.map(o => [o.placeKey, o.observedAt]));
+  const stamp: SearchStamp = { runId: id, shape };
+  const found: { place: Place; observedAt: number }[] = [];
+  for (const place of rows) {
+    if (!place) continue;
+    const observedAt = times.get(place.key);
+    if (observedAt !== undefined) found.push({ place: { ...place, stamp }, observedAt });
+  }
+  return found;
 }

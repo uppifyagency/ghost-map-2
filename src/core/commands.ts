@@ -1,6 +1,7 @@
 // One entry point for every Command. Stop and Pause abort the work in memory,
 // write the status, and only then reply.
 import {
+  LIBRARY_PAGE_SIZE,
   placeKeyFromImport,
   type BackupContent,
   type BackupReader,
@@ -16,6 +17,7 @@ import {
   type ReviewDraft,
   type Settings,
 } from '../contract';
+import { libraryMatches, selection } from '../export/selection';
 import type { Clock, Engine } from './engine';
 import { LedgerRefusal, type Ledger } from './ledger';
 import { planner, validateConfig } from './plan';
@@ -115,8 +117,37 @@ export class Commands {
         const r = await ledger.importPlaces([...patches.values()], clock.now());
         return { added: r.added, duplicates: duplicates + r.duplicates, rejected };
       },
-      export: (c) =>
-        deps.exporter.run({ format: c.format, source: { places: () => ledger.places(), reviews: () => ledger.reviews() }, now: clock.now() }),
+      library: async ({ filter, page }) => {
+        const { history, rows } = await ledger.libraryRows(filter.area, libraryMatches(filter), false);
+        const places = rows.map(r => r.place);
+        const reviewsByPlace = new Map(places.map(p => [p.key, p.reviewsFetched]));
+        const { 'backup-jsonl': _backup, ...preview } = deps.exporter.count({ places, reviewsByPlace });
+        const current = Math.min(page, Math.max(0, Math.ceil(rows.length / LIBRARY_PAGE_SIZE) - 1));
+        const start = current * LIBRARY_PAGE_SIZE;
+        return {
+          history, total: rows.length, page: current, preview,
+          points: places.map(({ key, title, latitude, longitude }, i) => ({
+            key, title, latitude, longitude, page: Math.floor(i / LIBRARY_PAGE_SIZE),
+          })),
+          rows: rows.slice(start, start + LIBRARY_PAGE_SIZE).map(({ place, observedAt }) => ({
+            observedAt, included: selection.includes(place),
+            place: { ...place, emails: selection.emailsOf(place), pec: selection.pecOf(place) },
+          })),
+        };
+      },
+      export: async ({ format, filter }) => {
+        if (!filter || format === 'backup-jsonl') {
+          return deps.exporter.run({ format, source: { places: () => ledger.places(), reviews: () => ledger.reviews() }, now: clock.now() });
+        }
+        const { rows, reviews } = await ledger.libraryRows(filter.area, libraryMatches(filter), format === 'reviews-csv' || format === 'reviews-jsonl');
+        return deps.exporter.run({
+          format, now: clock.now(),
+          source: {
+            async *places() { for (const row of rows) yield row.place; },
+            async *reviews() { yield* reviews; },
+          },
+        });
+      },
       'restore-backup': async (c) => {
         const content = readBackup(deps.backup, c.text);
         const config = { kind: 'restore', fileName: c.fileName, declaredRows: content.declaredRows } as const;

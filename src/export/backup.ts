@@ -4,6 +4,7 @@
 //   line 2…  { type: 'place', place } or { type: 'review', review }, epoch left out
 //
 // One record per line: a damaged line costs that record, not the file.
+import { sourceUrl } from '../email/contacts';
 import { parseFeatureId, parsePlaceKey, reviewId, runId } from '../contract/ids';
 import type { AreaShape, LatLon, Place, PlaceFields, PlacePatch, Review, ReviewDraft, SearchStamp } from '../contract/model';
 import type { BackupContent, BackupReader } from '../contract/ports';
@@ -126,6 +127,15 @@ const parseStamp: Parser<SearchStamp> = (v) => {
   if (Object.hasOwn(v, 'shape')) return { runId: id, shape: parseAreaShape(v['shape']) };
   return { runId: id, shape: { kind: 'circle', ...object({ center: parseLatLon, radiusKm: num })(v) } };
 };
+const parseContacts = arrayOf(object({
+  address: (v) => {
+    const address = str(v).trim().toLowerCase();
+    if (!/^[^@,;\s]+@[^@,;\s]+$/.test(address)) throw new ParseFail('invalid contact address');
+    return address;
+  },
+  kind: oneOf('generic', 'likely_personal', 'pec', 'uncertain'),
+  sourceUrl: nullable(branded((v) => sourceUrl(str(v)))),
+}));
 const parseEmailStatus = oneOf('none', 'found', 'no_email', 'error', 'blocked');
 const parseSource = oneOf('maps', 'import');
 
@@ -144,6 +154,7 @@ export function parsePlacePatch(v: unknown): PlacePatch {
     ...(fields as Partial<PlaceFields>),
     key: branded(parsePlaceKey)(v['key']),
     source: parseSource(v['source']),
+    ...(v['emailContacts'] === undefined ? {} : { emailContacts: parseContacts(v['emailContacts']) }),
     ...(stamp === null ? {} : { stamp }),
     ...(emailStatus === null ? {} : { emailStatus }),
     ...(firstSeenAt === null ? {} : { firstSeenAt }),

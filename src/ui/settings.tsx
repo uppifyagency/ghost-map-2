@@ -1,10 +1,11 @@
 // Settings: a draft that changes nothing until Save. Storage, backup and the destructive actions live here too.
+import { useLanguage, errorText } from './i18n';
+import { formatFor } from './format';
 import type { ComponentChildren } from 'preact';
 import { MAPS_COUNTRIES, MAPS_LANGUAGES } from '../contract';
 import { usePanel } from './context';
-import { bytes, percent, plural } from './format';
 import { SETTINGS_RULES, checkSettings, type SettingsDraft, type SettingsField } from './forms';
-import { exportResultText } from './sheets';
+import { exportFeedback } from './sheets';
 import { Button, saveFile } from './widgets';
 
 function NumberField(props: {
@@ -16,6 +17,7 @@ function NumberField(props: {
   readonly error: string | undefined;
   readonly onChange: (d: SettingsDraft) => void;
 }) {
+  const language = useLanguage();
   const r = SETTINGS_RULES[props.field];
   const id = `set-${props.field}`;
   const errId = `${id}-err`;
@@ -26,7 +28,7 @@ function NumberField(props: {
         <p id={`${id}-help`}>{props.help}</p>
         {props.error === undefined ? null : (
           <p class="field-error" id={errId}>
-            {props.error}
+            {errorText(props.error, language)}
           </p>
         )}
       </div>
@@ -58,8 +60,17 @@ function PickField<K extends string>(props: {
   readonly value: K;
   readonly onPick: (k: K) => void;
 }) {
+  const language = useLanguage();
   const listed = (k: string): k is K => Object.hasOwn(props.table, k);
-  const options = Object.keys(props.table).filter(listed).sort((a, b) => props.table[a].localeCompare(props.table[b]));
+  const display = props.id === 'set-language' ? new Intl.DisplayNames(language, { type: 'language' })
+    : props.id === 'set-country' ? new Intl.DisplayNames(language, { type: 'region' }) : null;
+  const name = (k: K): string => {
+    if (language === 'en' || !display) return props.table[k];
+    const code = props.id === 'set-country' ? k.toUpperCase()
+      : k === 'en' ? 'en-US' : k === 'fr' ? 'fr-FR' : k === 'es' ? 'es-ES' : k;
+    return display.of(code) ?? props.table[k];
+  };
+  const options = Object.keys(props.table).filter(listed).sort((a, b) => name(a).localeCompare(name(b), language));
   return (
     <div class="field">
       <div class="field-text">
@@ -77,8 +88,8 @@ function PickField<K extends string>(props: {
         }}
       >
         {options.map((k) => (
-          <option key={k} value={k}>
-            {props.table[k]}
+          <option lang={props.id === 'set-ui-language' ? k : undefined} key={k} value={k}>
+            {name(k)}
           </option>
         ))}
       </select>
@@ -97,6 +108,8 @@ function Group({ title, children, danger }: { readonly title: string; readonly c
 }
 
 export function SettingsPage({ draft, onChange }: { readonly draft: SettingsDraft; readonly onChange: (d: SettingsDraft) => void }) {
+  const language = useLanguage();
+  const { tr, it, percent, plural, bytes } = formatFor(language);
   const p = usePanel();
   const check = checkSettings(draft);
   const errors = check.ok ? {} : check.errors;
@@ -108,24 +121,28 @@ export function SettingsPage({ draft, onChange }: { readonly draft: SettingsDraf
   );
   return (
     <div class="settings">
-      <p class="lede">Changes apply from the next job, after you press Save.</p>
-      <Group title="Email search">
-        {field('rpm', 'Requests per minute', 'Across all sites. 2 to 60.', '/min')}
-        {field('sites', 'Sites at once', '1 to 5.', '')}
-        {field('timeoutS', 'Give up on a page after', '5 to 120 seconds.', 's')}
+      <p class="lede">{tr('Changes apply from the next job, after you press Save.')}</p>
+      <Group title={tr('Interface')}>
+        <PickField id="set-ui-language" label={tr('Interface language')} help={tr('Only the panel. Maps has its own language below.')}
+          table={{ en: 'English', it: 'Italiano' }} value={draft.uiLanguage} onPick={(uiLanguage) => onChange({ ...draft, uiLanguage })} />
+      </Group>
+      <Group title={tr('Email search')}>
+        {field('rpm', tr('Requests per minute'), tr('Across all sites. 2 to 60.'), '/min')}
+        {field('sites', tr('Sites at once'), tr('1 to 5.'), '')}
+        {field('timeoutS', tr('Give up on a page after'), tr('5 to 120 seconds.'), 's')}
       </Group>
       <Group title="Google Maps">
-        {field('gapS', 'Pause between searches', 'Longer is gentler on Google. 1 to 10 seconds.', 's')}
-        {field('mapsTabs', 'Maps tabs at once', '1 to 3.', '')}
-        <PickField id="set-language" label="Language" help="Of the answers Maps gives." table={MAPS_LANGUAGES} value={draft.language} onPick={(language) => onChange({ ...draft, language })} />
-        <PickField id="set-country" label="Country" help="Whose results Maps ranks first." table={MAPS_COUNTRIES} value={draft.country} onPick={(country) => onChange({ ...draft, country })} />
+        {field('gapS', tr('Pause between searches'), tr('Longer is gentler on Google. 1 to 10 seconds.'), 's')}
+        {field('mapsTabs', tr('Maps tabs at once'), tr('1 to 3.'), '')}
+        <PickField id="set-language" label={tr('Language')} help={tr('Of the answers Maps gives.')} table={MAPS_LANGUAGES} value={draft.language} onPick={(language) => onChange({ ...draft, language })} />
+        <PickField id="set-country" label={tr('Country')} help={tr('Whose results Maps ranks first.')} table={MAPS_COUNTRIES} value={draft.country} onPick={(country) => onChange({ ...draft, country })} />
       </Group>
-      <Group title="Reviews">
-        {field('perPlace', 'Reviews per business', 'Newest first. 1 to 500.', '')}
+      <Group title={tr('Reviews')}>
+        {field('perPlace', tr('Reviews per business'), tr('Newest first. 1 to 500.'), '')}
         <div class="field">
           <div class="field-text">
-            <label id="set-names-label">Save reviewer names</label>
-            <p id="set-names-help">Off by default: names are personal data of other people.</p>
+            <label id="set-names-label">{tr('Save reviewer names')}</label>
+            <p id="set-names-help">{tr('Off by default: names are personal data of other people.')}</p>
           </div>
           <button
             type="button"
@@ -140,29 +157,29 @@ export function SettingsPage({ draft, onChange }: { readonly draft: SettingsDraf
           </button>
         </div>
       </Group>
-      <Group title="Storage">
+      <Group title={tr('Storage')}>
         <div class="field">
           <div class="field-text">
-            <span class="label">{bytes(usedBytes)} used</span>
+            <span class="label">{bytes(usedBytes)} {it ? 'utilizzati' : 'used'}</span>
             <p>
-              {plural(t.places, 'place')}, {plural(t.reviews, 'review')}. The browser allows up to {bytes(quotaBytes)}.
+              {plural(t.places, 'place')}, {plural(t.reviews, 'review')}. {it ? 'Limite del browser:' : 'The browser allows up to'} {bytes(quotaBytes)}.
             </p>
           </div>
         </div>
         <div
           class="bar"
           role="progressbar"
-          aria-label="Storage used"
+          aria-label={tr('Storage used')}
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuenow={percent(usedBytes, quotaBytes)}
-          aria-valuetext={`${bytes(usedBytes)} of ${bytes(quotaBytes)}`}
+          aria-valuetext={`${bytes(usedBytes)} ${it ? 'su' : 'of'} ${bytes(quotaBytes)}`}
         >
           <span style={{ width: `${Math.max(1, percent(usedBytes, quotaBytes))}%` }} />
         </div>
         <div class="row-btns">
           <Button
-            label="Back up"
+            label={tr('Back up')}
             icon="download"
             disabled={empty}
             busy={p.pending === 'backup'}
@@ -170,18 +187,18 @@ export function SettingsPage({ draft, onChange }: { readonly draft: SettingsDraf
               void p.send({ type: 'export', format: 'backup-jsonl' }, 'backup').then((r) => {
                 if (!r.ok) return;
                 saveFile(r.value);
-                p.notify({ text: exportResultText(r.value), tone: 'ok' });
+                p.notify({ text: exportFeedback(r.value), tone: 'ok' });
               })
             }
           />
-          <Button label="Restore" icon="upload" onClick={() => p.open({ kind: 'restore' })} />
-          <Button label="Clean up" icon="broom" disabled={empty} onClick={() => p.open({ kind: 'cleanup' })} />
+          <Button label={tr('Restore')} icon="upload" onClick={() => p.open({ kind: 'restore' })} />
+          <Button label={tr('Clean up')} icon="broom" disabled={empty} onClick={() => p.open({ kind: 'cleanup' })} />
         </div>
       </Group>
-      <Group title="Start over" danger>
-        <p class="muted">{empty ? 'There is nothing to delete yet.' : 'Removes every place, email and review from this browser.'}</p>
+      <Group title={tr('Start over')} danger>
+        <p class="muted">{empty ? tr('There is nothing to delete yet.') : tr('Removes every place, email and review from this browser.')}</p>
         <div class="row-btns">
-          <Button label="Delete everything" icon="trash" kind="danger" disabled={empty} onClick={() => p.open({ kind: 'delete' })} />
+          <Button label={tr('Delete everything')} icon="trash" kind="danger" disabled={empty} onClick={() => p.open({ kind: 'delete' })} />
         </div>
       </Group>
     </div>

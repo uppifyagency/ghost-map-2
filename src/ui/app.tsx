@@ -1,11 +1,12 @@
 // The panel. It holds the page, the open sheet and form drafts; everything it shows comes from the snapshot.
+import { useLanguage, LanguageContext, translator, errorText } from './i18n';
+import { formatFor } from './format';
 import type { ComponentChildren } from 'preact';
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { Command, MapView, ReplyOf, Snapshot } from '../contract';
 import { AreaFields, type AreaForm } from './area-form';
 import type { PanelClient } from './client';
 import { PanelContext, usePanel, type Notice, type Panel } from './context';
-import { KIND_NAME, ago } from './format';
 import { BLANK_VIEW, EMPTY_AREA, checkArea, checkSettings, checkView, draftFromSettings, sameSettings, type ReviewsDraft, type SettingsDraft, type ViewForm } from './forms';
 import { ActivitySection, LibrarySection, MapHero, NextSection, NowSection, heroRun } from './home';
 import { Icon } from './icons';
@@ -14,7 +15,7 @@ import { SettingsPage } from './settings';
 import { SheetView } from './sheets';
 import type { Sheet, UiState } from './state';
 import { usePanelData } from './store';
-import { announcements, headerStatus, isLibraryEmpty, isLive, nowRuns, primaryFor, type Action, type Primary } from './truth';
+import { truthFor, type Action, type Primary } from './truth';
 import { Button } from './widgets';
 
 export type InitialUi = {
@@ -45,6 +46,8 @@ export const LENS_DEFAULT = false;
 const blankArea: AreaForm = { draft: EMPTY_AREA, tried: false, error: null };
 
 function FirstRun({ area, setArea, startArea }: { readonly area: AreaForm; readonly setArea: (f: AreaForm) => void; readonly startArea: () => void }) {
+  const language = useLanguage();
+  const { tr } = formatFor(language);
   const p = usePanel();
   return (
     <>
@@ -52,21 +55,21 @@ function FirstRun({ area, setArea, startArea }: { readonly area: AreaForm; reado
         <span class="mark">
           <Icon name="mark" />
         </span>
-        <h2>Find businesses in an area</h2>
-        <p>Pick a place and what to look for. Ghost Map searches it cell by cell, and you can close this panel while it works.</p>
+        <h2>{tr('Find businesses in an area')}</h2>
+        <p>{tr('Pick a place and what to look for. Ghost Map searches it cell by cell, and you can close this panel while it works.')}</p>
       </div>
-      <section class="card form-card" aria-label="Area search">
+      <section class="card form-card" aria-label={tr('Area search')}>
         <AreaFields form={area} onChange={setArea} onSubmit={startArea} />
       </section>
       <section aria-labelledby="sec-other">
         <h2 class="sec" id="sec-other">
-          Other ways to start
+          {tr('Other ways to start')}
         </h2>
         <div class="card list-card">
-          <Button kind="row" icon="pin" label="Search this Maps view" onClick={() => p.open({ kind: 'view' })} />
-          <Button kind="row" icon="eye" label="Watch Google Maps while I scroll" busy={p.pending === 'manual'} onClick={() => void p.send({ type: 'start-run', config: { kind: 'manual' } }, 'manual')} />
-          <Button kind="row" icon="upload" label="Import a list of websites" onClick={() => p.open({ kind: 'import' })} />
-          <Button kind="row" icon="database" label="Restore a backup" onClick={() => p.open({ kind: 'restore' })} />
+          <Button kind="row" icon="pin" label={tr('Search this Maps view')} onClick={() => p.open({ kind: 'view' })} />
+          <Button kind="row" icon="eye" label={tr('Watch Google Maps while I scroll')} busy={p.pending === 'manual'} onClick={() => void p.send({ type: 'start-run', config: { kind: 'manual' } }, 'manual')} />
+          <Button kind="row" icon="upload" label={tr('Import a list of websites')} onClick={() => p.open({ kind: 'import' })} />
+          <Button kind="row" icon="database" label={tr('Restore a backup')} onClick={() => p.open({ kind: 'restore' })} />
         </div>
       </section>
     </>
@@ -84,6 +87,9 @@ function Header({ snapshot, connection, onSettings, onBack, view, sheetOpen, con
   readonly condensed: boolean;
   readonly lens: boolean;
 }) {
+  const language = useLanguage();
+  const { tr } = formatFor(language);
+  const { headerStatus, isLibraryEmpty } = truthFor(language);
   const p = useContext(PanelContext);
   const glass = useLens<HTMLElement>('lens-header', lens);
   const cls = `g-header glass${condensed ? ' condensed' : ''}`;
@@ -91,16 +97,16 @@ function Header({ snapshot, connection, onSettings, onBack, view, sheetOpen, con
     return (
       <header class={cls} inert={sheetOpen} ref={glass.ref} style={glass.style}>
         {glass.defs}
-        <Button label="Back, discarding changes" icon="back" iconOnly kind="quiet" onClick={onBack} />
-        <h1 class="h-title">Settings</h1>
+        <Button label={tr('Back, discarding changes')} icon="back" iconOnly kind="quiet" onClick={onBack} />
+        <h1 class="h-title">{tr('Settings')}</h1>
       </header>
     );
   }
   const status =
     connection === 'reconnecting'
-      ? { text: 'Reconnecting', tone: 'warn' as const }
+      ? { text: tr('Reconnecting'), tone: 'warn' as const }
       : snapshot === null
-        ? { text: connection === 'connecting' ? 'Connecting' : 'Not connected', tone: 'neutral' as const }
+        ? { text: connection === 'connecting' ? tr('Connecting') : tr('Not connected'), tone: 'neutral' as const }
         : headerStatus(snapshot);
   return (
     <header class={cls} inert={sheetOpen} ref={glass.ref} style={glass.style}>
@@ -113,8 +119,8 @@ function Header({ snapshot, connection, onSettings, onBack, view, sheetOpen, con
         {status.tone === 'live' ? <i class="live-dot" aria-hidden="true" /> : status.tone === 'warn' ? <Icon name={connection === 'reconnecting' ? 'wifi' : 'alert'} /> : null}
         <span>{status.text}</span>
       </span>
-      {snapshot !== null && p !== null && !isLibraryEmpty(snapshot) ? <Button label="New" icon="plus" kind="quiet" class="new-btn" onClick={() => p.open({ kind: 'new' })} /> : null}
-      <Button label="Settings" icon="gear" iconOnly kind="quiet" disabled={snapshot === null} onClick={onSettings} />
+      {snapshot !== null && p !== null && !isLibraryEmpty(snapshot) ? <Button label={tr('New')} icon="plus" kind="quiet" class="new-btn" onClick={() => p.open({ kind: 'new' })} /> : null}
+      <Button label={tr('Settings')} icon="gear" iconOnly kind="quiet" disabled={snapshot === null} onClick={onSettings} />
     </header>
   );
 }
@@ -192,6 +198,13 @@ export function App({ client, clock, initial, lens }: AppProps) {
   const scroll = useScrollPose(`${ui.view}`);
   const opener = useRef<HTMLElement | null>(null);
   const snapshot = data.snapshot;
+  const language = snapshot?.settings.uiLanguage ?? 'en';
+  const { tr, it, ago, KIND_NAME } = formatFor(language);
+  const { isLive, nowRuns, isLibraryEmpty, primaryFor, announcements } = truthFor(language);
+  useLayoutEffect(() => {
+    document.documentElement.lang = language;
+    setSaid('');
+  }, [language]);
 
   useEffect(() => {
     const t = setInterval(() => setNow(clock()), 15_000);
@@ -225,8 +238,8 @@ export function App({ client, clock, initial, lens }: AppProps) {
     if (key !== undefined) setPending(key);
     const reply = await client.send(command);
     if (key !== undefined) setPending((k) => (k === key ? null : k));
-    data.refresh();
-    if (!reply.ok) setNotice({ text: `Not done: ${reply.error.message}`, tone: 'error' });
+    if (command.type !== 'library') data.refresh();
+    if (!reply.ok) setNotice({ text: (lang) => lang === 'it' ? `Operazione non riuscita. ${errorText(reply.error.message, lang)}` : `Not done: ${reply.error.message}`, tone: 'error' });
     return reply;
   };
 
@@ -254,7 +267,7 @@ export function App({ client, clock, initial, lens }: AppProps) {
     if (reply.ok) {
       setArea(blankArea);
       close();
-      setNotice({ text: `Area search started around ${place.value.label}.`, tone: 'ok' });
+      setNotice({ text: (lang) => lang === 'it' ? `Ricerca avviata intorno a ${place.value.label}.` : `Area search started around ${place.value.label}.`, tone: 'ok' });
     } else setArea({ ...area, tried: true, error: reply.error.message });
   };
 
@@ -268,7 +281,7 @@ export function App({ client, clock, initial, lens }: AppProps) {
     if (reply.ok) {
       setMapView(BLANK_VIEW);
       close();
-      setNotice({ text: 'Area search started on this Maps view.', tone: 'ok' });
+      setNotice({ text: (lang) => translator(lang)('Area search started on this Maps view.'), tone: 'ok' });
     } else setMapView({ ...mapView, tried: true, error: reply.error.message });
   };
 
@@ -308,17 +321,17 @@ export function App({ client, clock, initial, lens }: AppProps) {
       data.error === null ? (
         <div class="state-page" role="status">
           <i class="spin big" aria-hidden="true" />
-          <p>Connecting to Ghost Map.</p>
+          <p>{tr('Connecting to Ghost Map.')}</p>
         </div>
       ) : (
         <div class="state-page">
           <span class="state-ic warn">
             <Icon name="alert" />
           </span>
-          <h2>Ghost Map is not answering</h2>
-          <p>The background worker did not reply, so there is nothing to show yet. Your data is safe: it is stored in this browser.</p>
-          <p class="muted small">Reason given: {data.error.message}</p>
-          <p class="muted">Press Try again. If it keeps failing, reload the extension from chrome://extensions.</p>
+          <h2>{tr('Ghost Map is not answering')}</h2>
+          <p>{tr('The background worker did not reply, so there is nothing to show yet. Your data is safe: it is stored in this browser.')}</p>
+          <p class="muted small">{tr('Reason given:')} {errorText(data.error.message, language)}</p>
+          <p class="muted">{tr('Press Try again. If it keeps failing, reload the extension from chrome://extensions.')}</p>
         </div>
       );
   } else if (ui.view === 'settings' && sDraft !== null) {
@@ -341,16 +354,16 @@ export function App({ client, clock, initial, lens }: AppProps) {
   if (snapshot === null) {
     dock =
       data.error === null ? null : (
-        <Dock label="Actions" pose={dockPose} lens={lens}>
-          <Button label="Try again" icon="refresh" kind="tinted" class="grow primary" onClick={data.refresh} />
+        <Dock label={tr('Actions')} pose={dockPose} lens={lens}>
+          <Button label={tr('Try again')} icon="refresh" kind="tinted" class="grow primary" onClick={data.refresh} />
         </Dock>
       );
   } else if (ui.view === 'settings') {
     dock = (
-      <Dock label="Settings actions" pose={dockPose} lens={lens}>
-        <Button label="Cancel" kind="glassy" class="grow" onClick={goHome} />
+      <Dock label={tr('Settings actions')} pose={dockPose} lens={lens}>
+        <Button label={tr('Cancel')} kind="glassy" class="grow" onClick={goHome} />
         <Button
-          label="Save"
+          label={tr('Save')}
           icon="check"
           kind="tinted"
           class="grow primary"
@@ -360,7 +373,7 @@ export function App({ client, clock, initial, lens }: AppProps) {
             if (sCheck === null || !sCheck.ok) return;
             void send({ type: 'save-settings', settings: sCheck.settings }, 'settings').then((r) => {
               if (!r.ok) return;
-              setNotice({ text: 'Settings saved. New jobs use them.', tone: 'ok' });
+              setNotice({ text: (lang) => translator(lang)('Settings saved. New jobs use them.'), tone: 'ok' });
               goHome();
             });
           }}
@@ -371,10 +384,10 @@ export function App({ client, clock, initial, lens }: AppProps) {
     const primary = primaryFor(snapshot, now);
     const stoppable = runs.find(isLive);
     dock = (
-      <Dock label="Actions" pose={dockPose} lens={lens}>
+      <Dock label={tr('Actions')} pose={dockPose} lens={lens}>
         {stoppable === undefined ? null : (
           <Button
-            label={`Stop ${KIND_NAME[stoppable.run.config.kind].toLowerCase()}`}
+            label={`${it ? 'Ferma' : 'Stop'} ${KIND_NAME[stoppable.run.config.kind].toLowerCase()}`}
             icon="stop"
             iconOnly
             kind="quiet"
@@ -417,7 +430,8 @@ export function App({ client, clock, initial, lens }: AppProps) {
           <p class="banner" role="status">
             <Icon name="wifi" />
             <span>
-              Showing the last update, from {data.receivedAt === null ? 'earlier' : ago(data.receivedAt, now)}. Reconnecting to the background worker.
+              {it ? `Ultimo aggiornamento: ${data.receivedAt === null ? 'precedente' : ago(data.receivedAt, now)}. Riconnessione al processo in background.` :
+                `Showing the last update, from ${data.receivedAt === null ? 'earlier' : ago(data.receivedAt, now)}. Reconnecting to the background worker.`}
             </span>
           </p>
         ) : null}
@@ -430,7 +444,7 @@ export function App({ client, clock, initial, lens }: AppProps) {
       {notice === null ? null : (
         <p class={`toast t-${notice.tone}${sheetOpen ? ' over-sheet' : ''}`} role={notice.tone === 'error' ? 'alert' : 'status'}>
           <Icon name={notice.tone === 'error' ? 'alert' : 'check'} />
-          <span>{notice.text}</span>
+          <span>{notice.text(language)}</span>
         </p>
       )}
       <div class="sr-only" role="status" aria-live="polite">
@@ -438,5 +452,5 @@ export function App({ client, clock, initial, lens }: AppProps) {
       </div>
     </div>
   );
-  return panel === null ? shell : <PanelContext.Provider value={panel}>{shell}</PanelContext.Provider>;
+  return <LanguageContext.Provider value={language}>{panel === null ? shell : <PanelContext.Provider value={panel}>{shell}</PanelContext.Provider>}</LanguageContext.Provider>;
 }

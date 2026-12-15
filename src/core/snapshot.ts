@@ -1,3 +1,4 @@
+import { sameSite } from './site-identity';
 // The Snapshot is a pure reading of the ledger rows. No number here is a counter.
 import type {
   ActiveDetail,
@@ -42,6 +43,7 @@ export function fromRows(rows: SnapshotRows, counter: Counter, storage: { usedBy
   const latestFail = new Map<string, JobRow>();
   for (const j of rows.jobs) {
     if (j.input.kind !== 'site-email' || j.state.tag !== 'failed') continue;
+    if (!sameSite(byKey.get(j.input.placeKey)?.website ?? null, j.input.website)) continue;
     const s = states.get(j.input.placeKey);
     if (s !== 'failed' && s !== 'failed-retryable') continue;
     const prev = latestFail.get(j.input.placeKey);
@@ -180,6 +182,7 @@ export const ETA_MIN_FINISHED = 3;
 
 /** Remaining jobs times the average time per finished job since the run started. An estimate. */
 function eta(run: Run, jobs: readonly JobRow[]): number | null {
+  if (run.status !== 'running') return null;
   let finished = 0;
   let lastAt = run.createdAt;
   for (const j of jobs) {
@@ -189,6 +192,7 @@ function eta(run: Run, jobs: readonly JobRow[]): number | null {
   }
   if (finished < ETA_MIN_FINISHED) return null;
   const remaining = jobs.length - finished;
+  if (remaining === 0 || lastAt === run.createdAt) return null;
   return Math.round(((lastAt - run.createdAt) / finished) * remaining);
 }
 
@@ -237,7 +241,10 @@ function coverage(config: Extract<Run['config'], { kind: 'area' }>, jobs: readon
   const grid = areaGrid(config.shape, effectiveSpacing(config.spacingKm));
   const done = grid.filter((_, i) => seen.has(String(i)) && !open.has(String(i)));
   if (done.length === 0) return 0;
-  return Math.round(areaCoverage(config.shape, done, 100) * 1000) / 10;
+  const share = areaCoverage(config.shape, done, 100);
+  // Overlap can cover every sample while a keyword or split child is still missing.
+  if (share === 1 && done.length === grid.length && open.size === 0) return 100;
+  return Math.min(99.9, Math.round(share * 1000) / 10);
 }
 
 /** Why the run stopped moving: the non-progress outcomes, most frequent first. */

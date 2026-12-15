@@ -1,5 +1,5 @@
 // Form drafts and their rules. A draft is text as typed; it becomes a contract value only when it is valid.
-import { DEFAULT_SETTINGS, type LatLon, type MapsCountry, type MapsLanguage, type MapView, type RunConfig, type Settings } from '../contract';
+import { DEFAULT_SETTINGS, type LatLon, type MapsCountry, type MapsLanguage, type MapView, type RunConfig, type Settings, type UiLanguage } from '../contract';
 import { COVERING_SPACING_KM, planGrid, rectGrid, rectSizeKm } from '../core/geo';
 import { effectiveSpacing, validateConfig } from '../core/plan';
 
@@ -95,6 +95,7 @@ export function checkView(view: MapView, keywordsText: string): ViewCheck {
 export const SETTINGS_FIELDS = ['rpm', 'sites', 'timeoutS', 'gapS', 'mapsTabs', 'perPlace'] as const;
 export type SettingsField = (typeof SETTINGS_FIELDS)[number];
 export type SettingsDraft = Readonly<Record<SettingsField, string>> & {
+  readonly uiLanguage: UiLanguage;
   readonly names: boolean;
   readonly language: MapsLanguage;
   readonly country: MapsCountry;
@@ -113,6 +114,7 @@ export const SETTINGS_RULES: Readonly<Record<SettingsField, Rule>> = {
 
 export function draftFromSettings(s: Settings): SettingsDraft {
   return {
+    uiLanguage: s.uiLanguage ?? 'en',
     rpm: String(s.email.requestsPerMinute),
     sites: String(s.email.concurrency),
     timeoutS: String(s.email.timeoutMs / 1000),
@@ -148,6 +150,7 @@ export function checkSettings(d: SettingsDraft): SettingsCheck {
   return {
     ok: true,
     settings: {
+      uiLanguage: d.uiLanguage,
       email: { requestsPerMinute: Number(d.rpm), concurrency: Number(d.sites), timeoutMs: Math.round(Number(d.timeoutS) * 1000) },
       maps: { minGapMs: Math.round(Number(d.gapS) * 1000), concurrency: Number(d.mapsTabs), language: d.language, country: d.country },
       reviews: { perPlace: Number(d.perPlace), collectAuthorName: d.names },
@@ -155,12 +158,12 @@ export function checkSettings(d: SettingsDraft): SettingsCheck {
   };
 }
 
-export const sameSettings = (a: Settings, b: Settings): boolean => JSON.stringify(a) === JSON.stringify(b);
+export const sameSettings = (a: Settings, b: Settings): boolean => JSON.stringify(draftFromSettings(a)) === JSON.stringify(draftFromSettings(b));
 export const DEFAULT_DRAFT = draftFromSettings(DEFAULT_SETTINGS);
 
 // ---- Reviews -----------------------------------------------------------------------
 
-export type ReviewsDraft = { readonly perPlace: string; readonly scope: 'all' | 'without-reviews' };
+export type ReviewsDraft = { readonly perPlace: string; readonly scope: Extract<RunConfig, { kind: 'reviews' }>['scope'] };
 
 export function checkReviews(d: ReviewsDraft): { readonly error: string | null; readonly config: RunConfig | null } {
   const error = fieldError('perPlace', d.perPlace);

@@ -15,9 +15,9 @@ export const refuse = (outcome: Refusal['outcome'], detail: string, retryAfterMs
 const CONSENT_HOST = /^https:\/\/consent\.google\.[a-z.]+\//i;
 const SORRY_PATH = /^https?:\/\/[^/]+\/sorry\//i;
 /** The /sorry/ page's reCAPTCHA form and script: the same markup in every language. */
-const BLOCK_MARKUP = /class="g-recaptcha"|id="captcha-form"|\/recaptcha\/api\.js|action="\/sorry\/index"/i;
+export const BLOCK_MARKUP = /class=['"]g-recaptcha['"]|id=['"]captcha-form['"]|\/recaptcha\/api\.js|action="\/sorry\/index"/i;
 /** The same page's words, for a copy that lost its markup. Italian, English, German, French, Spanish, Portuguese, Dutch, Polish. */
-const BLOCK_TEXT =
+export const BLOCK_TEXT =
   /unusual traffic|not a robot|traffico insolito|sistemi hanno rilevato|non sono un robot|ungewöhnlichen Datenverkehr|kein Roboter|trafic exceptionnel|pas un robot|tráfico inusual|no soy un robot|tráfego (?:incomum|invulgar)|não sou um robô|ongebruikelijk verkeer|geen robot|nietypowy ruch|nie jestem robotem/i;
 /** Every consent page links its own host, whatever the language: `consent.google.<tld>`. */
 const CONSENT_TEXT = /consent\.google\.[a-z.]+|Before you continue to Google|Prima di continuare su Google/i;

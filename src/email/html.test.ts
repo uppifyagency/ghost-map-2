@@ -100,3 +100,19 @@ describe('readPage', () => {
     expect(readPage(html, 'https://idraulico.it/').emails).toEqual(['info@idraulico.it']);
   });
 });
+
+describe('contact attributes', () => {
+  it('reads encoded settings and quoted > without interpreting markup', () => {
+    const data = encodeURIComponent(JSON.stringify({ mail: 'info@unit.test' }));
+    const html = '<div title="x > y" data-widget="' + data + '" data-other="team\\u0040unit\\u002etest"></div>';
+    expect(readPage(html, 'https://unit.test/').emails).toEqual(['info@unit.test', 'team@unit.test']);
+  });
+
+  it('ignores examples, malformed encoding, oversized values and markup in other attributes', () => {
+    const html = '<input data-mail="field@unit.test" title="title@unit.test">' +
+      '<div data-placeholder="sample@unit.test" data-bad="%ZZbad%40unit.test" onclick="x > hidden@unit.test">' +
+      '<span data-state="' + 'x'.repeat(70_000) + ' over@unit.test"></span><!-- hidden@unit.test -->' +
+      '<div data-mail="unterminated@unit.test>';
+    expect(readPage(html, 'https://unit.test/').emails).toEqual([]);
+  });
+});

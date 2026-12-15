@@ -4,9 +4,11 @@
 
 Cerca attività su Google Maps, trova i recapiti pubblicati sui loro siti e scarica le recensioni. Dal pannello laterale di Chrome puoi seguire la copertura di una zona, mettere in pausa il lavoro e salvare i risultati sul computer.
 
-**[Scarica Ghost Map 2 per Chrome · ZIP v0.1.0](https://github.com/uppifyagency/ghost-map-2/releases/download/v0.1.0/ghost-map-2-v0.1.0.zip)** · [Note della release e SHA-256](https://github.com/uppifyagency/ghost-map-2/releases/tag/v0.1.0)
+**[Scarica Ghost Map 2 per Chrome · ZIP v0.2.0](https://github.com/uppifyagency/ghost-map-2/releases/download/v0.2.0/ghost-map-2-v0.2.0.zip)** · [SHA-256](https://github.com/uppifyagency/ghost-map-2/releases/download/v0.2.0/ghost-map-2-v0.2.0.zip.sha256) · [Guarda la demo MP4](https://github.com/uppifyagency/ghost-map-2/releases/download/v0.2.0/demo.mp4)
 
-[Installazione](#installazione) · [Pannello](#pannello) · [Ricerca](#prima-ricerca) · [Maps](#vista-di-maps) · [Siti](#importazione-di-siti) · [Email](#ricerca-email) · [Recensioni](#recensioni) · [Esportazione](#esportazione) · [Backup](#backup-e-ripristino) · [Sviluppo](#sviluppo)
+[English guide](docs/USAGE.md) · [Novità 0.2.0](docs/CHANGELOG.md) · [Informativa privacy](docs/PRIVACY.it.md) · [Privacy notice](docs/PRIVACY.md)
+
+[Installazione](#installazione) · [Pannello](#pannello) · [Archivio e mappa](#archivio-e-mappa) · [Ricerca](#prima-ricerca) · [Maps](#vista-di-maps) · [Siti](#importazione-di-siti) · [Email](#ricerca-email) · [Recensioni](#recensioni) · [Esportazione](#esportazione) · [Backup](#backup-e-ripristino) · [Sviluppo](#sviluppo)
 
 ## Installazione
 
@@ -14,8 +16,8 @@ Cerca attività su Google Maps, trova i recapiti pubblicati sui loro siti e scar
 
 Serve **Chrome 120 o successivo**. Il pacchetto della release è già compilato. Per installarlo bastano Chrome e un programma per estrarre file ZIP.
 
-1. Scarica **[ghost-map-2-v0.1.0.zip](https://github.com/uppifyagency/ghost-map-2/releases/download/v0.1.0/ghost-map-2-v0.1.0.zip)**. I file chiamati *Source code* contengono i sorgenti per sviluppatori.
-2. Estrai tutti i file in una cartella stabile, per esempio `Documenti/Ghost Map 2`. Verifica che al suo interno ci siano `manifest.json` e `panel.html`.
+1. Scarica **[ghost-map-2-v0.2.0.zip](https://github.com/uppifyagency/ghost-map-2/releases/download/v0.2.0/ghost-map-2-v0.2.0.zip)**. I file chiamati *Source code* contengono i sorgenti per sviluppatori.
+2. Salva il file SHA-256 accanto allo ZIP e [verifica il download](docs/DEVELOPMENT.md#verify-the-download). Se il risultato non corrisponde, fermati prima di estrarre i file. Estrai tutti i file in una cartella stabile, per esempio `Documenti/Ghost Map 2`. Verifica che al suo interno ci siano `manifest.json` e `panel.html`.
 3. Apri `chrome://extensions` in Chrome e attiva **Modalità sviluppatore**.
 4. Premi **Carica estensione non pacchettizzata** e seleziona la cartella che contiene `manifest.json`.
 5. Dal menu delle estensioni fissa **Ghost Map 2** nella barra degli strumenti. Fai clic sull’icona per aprire il pannello.
@@ -26,7 +28,9 @@ Serve **Chrome 120 o successivo**. Il pacchetto della release è già compilato.
 
 ![Now mostra il lavoro corrente, Next le azioni disponibili, Library i totali e Recent activity gli eventi](docs/assets/pannello.svg)
 
-I comandi sono in inglese. Al primo avvio trovi il modulo di ricerca e i collegamenti per partire da Maps, da un elenco di siti o da un backup. Quando l’archivio contiene dati, **New** apre il menu delle nuove attività.
+Il pannello si apre in inglese. Per passare all’italiano scegli **Settings → Interface language → Italiano → Save**. Per tornare all’inglese usa **Impostazioni → Lingua dell’interfaccia → English → Salva**. Le preferenze di Google Maps sono separate. Qui usiamo i nomi inglesi dei comandi. Alcuni controlli dell’archivio e della mappa restano in inglese anche con il pannello in italiano.
+
+Al primo avvio puoi cercare su Maps, [importare un file di prova](#importazione-di-siti) o ripristinare un backup. Quando ci sono dati, **New** apre il menu delle attività.
 
 | Sezione | Cosa controllare |
 | --- | --- |
@@ -37,17 +41,25 @@ I comandi sono in inglese. Al primo avvio trovi il modulo di ricerca e i collega
 
 Le illustrazioni sono esempi semplificati. Se hai attivato la riduzione del movimento nel sistema, gli schemi rimangono leggibili da fermi.
 
+## Archivio e mappa
+
+Apri **Library → Browse library** (**Archivio → Sfoglia archivio**). Per trovare, ad esempio, le attività con un sito ma senza email esportabile, seleziona **Website** e **No export email**. Aggiungi una città in **Search saved places**. Tutte le parole devono comparire nella scheda, anche in campi diversi. Puoi combinare origine, telefono e recensioni scaricate. **Reset** azzera i filtri.
+
+- **Area search history** mostra le ricerche per zona. Selezionane una per vedere le attività osservate allora con i dati attuali e i confini di quella ricerca. **Not tracked** indica che manca l’elenco associato. **All saved places** torna all’intero archivio mantenendo gli altri filtri.
+- **Show map** disegna su una griglia locale i risultati di tutte le pagine, senza scaricare mappe stradali. Trascina la griglia, usa **+** e **−** oppure **Fit all**. Apri un gruppo numerato o **without coordinates**, poi scegli un’attività per tornare alla sua riga. **Show table** riapre la tabella.
+- Premi il nome dell’attività per leggere dettagli e recapiti. Per esportare scegli il formato nell’anteprima e premi **Save**. La tabella mostra 20 schede per pagina. Il conteggio comprende tutte le pagine filtrate. Le righe **Outside area** rimangono consultabili ma sono escluse dai file ordinari. Lo zoom e la selezione di un gruppo non cambiano l’esportazione.
+
 ## Prima ricerca
 
 ![Esempio con tre bar entro due chilometri e tre righe nel CSV](docs/assets/percorso.svg)
 
-Per provare, inserisci `Modena` in **Where**, `2` in **Radius** e `bar` in **What to search**. Premi **Start area search**. Quando la ricerca termina, apri **Export** e scegli **Save Places CSV**. Il numero di attività dipende dai risultati che Maps restituisce.
+Per provare, inserisci `Modena` in **Where**, `2` in **Radius** e `bar` in **What to search, one per line**. Premi **Start area search**. Quando la ricerca termina, apri **Export** e scegli **Save Places CSV**. Il numero di attività dipende dai risultati che Maps restituisce.
 
 ### Ricerca per raggio
 
 ![Sette celle per due parole chiave corrispondono a quattordici ricerche pianificate](docs/assets/area.svg)
 
-Con **New → Search an area** scegli il centro, un raggio da 1 a 200 km e una o più parole chiave, una per riga. Prima di premere **Start search**, leggi il piano sotto il modulo.
+Con **New → Search an area** scegli il centro, un raggio da 1 a 200 km e una o più parole chiave, una per riga. Un nome di luogo viene inviato a Nominatim di OpenStreetMap. Inserendo coordinate valide eviti questa richiesta. Prima di premere **Start search**, leggi il piano sotto il modulo.
 
 Se il piano indica sette celle e hai scritto `bar` e `pasticceria` su due righe, il lavoro iniziale comprende 14 ricerche. Una singola attività può comparire in più risultati. **Searches done** conta le ricerche completate e **Places found** le attività trovate. **Area covered** descrive l’avanzamento sulla griglia. Anche al 100% Maps potrebbe non aver restituito tutte le attività esistenti.
 
@@ -55,7 +67,7 @@ Se il piano indica sette celle e hai scritto `bar` e `pasticceria` su due righe,
 
 ![Tre punti dentro il rettangolo e due fuori. Il comando Read the view again aggiorna i confini](docs/assets/vista.svg)
 
-Per seguire i confini di un quartiere, apri Google Maps nella vista stradale e inquadra la zona. Seleziona **Search this Maps view**. Il pannello ricava il rettangolo dalla posizione, dallo zoom e dalle dimensioni della scheda.
+Per seguire i confini di un quartiere, apri `www.google.com/maps` in modalità mappa standard e inquadra la zona. Seleziona **Search this Maps view**. Il pannello ricava il rettangolo dalla posizione, dallo zoom e dalle dimensioni della scheda.
 
 Controlla le dimensioni mostrate, aggiungi le parole chiave e premi **Start search**. Se sposti la mappa prima di partire, premi **Read the view again**. Se il pannello non legge la posizione, esci da Street View o dalla vista satellitare e attendi che la mappa finisca di caricarsi.
 
@@ -63,7 +75,7 @@ Controlla le dimensioni mostrate, aggiungi le parole chiave e premi **Start sear
 
 ![Scorrendo le schede di Maps, le attività rilevate compaiono in Library](docs/assets/manuale.svg)
 
-Usa **Watch Google Maps while I scroll** al primo avvio o **New → Watch Google Maps** in seguito. Cerca una categoria nella scheda Maps e scorri i risultati. Verifica gli inserimenti in **Recent activity** e il totale in **Library**. Ferma il monitoraggio quando hai finito. Questa modalità segue i risultati che scorri e non calcola una griglia di copertura.
+Usa **Watch Google Maps while I scroll** al primo avvio o **New → Watch Google Maps** in seguito. Se la scheda Maps era già aperta, dopo aver attivato il monitoraggio ripeti la ricerca o ricarica la pagina. Scorri i risultati per raccogliere le attività. Verifica gli inserimenti in **Recent activity** e il totale in **Library**. Il monitoraggio può riguardare più schede Maps compatibili. Fermalo prima di altre ricerche. Questa modalità segue i risultati che scorri e non calcola una griglia di copertura.
 
 ## Importazione di siti
 
@@ -90,6 +102,14 @@ Apri **New → Find emails** oppure scegli **Find emails on … sites** in **Nex
 - **Sites with no email** permette di esaminare i siti rimasti senza recapito. Se compare **Retry**, puoi riprovare i casi indicati.
 - Un sito può mostrare un recapito soltanto dopo l’esecuzione di JavaScript. Un risultato vuoto non esclude che il sito contenga un indirizzo.
 
+In **Browse library**, apri un’attività e leggi **Email check**. Distingue un sito non controllato, una visita senza risultati, un blocco e un errore. **Source** indica la pagina di origine quando disponibile, senza parametri o frammenti. Le categorie **Generic**, **Likely personal**, **PEC** e **Uncertain** sono stime. Un indirizzo **Saved only** rimane in archivio ma viene escluso dall’esportazione. Una PEC è separata dall’email ordinaria.
+
+### Aggiornare le schede
+
+Prima crea un [backup](#backup-e-ripristino). **New → Refresh Maps details** (**Nuova → Aggiorna dettagli Maps**) avvia subito l’aggiornamento di tutte le schede Maps, anche quelle complete e fuori dai filtri. I soli domini importati restano esclusi. I nuovi dettagli possono sostituire i precedenti. Un valore mancante nella risposta conserva quello già noto.
+
+Se cambia il dominio del sito, vengono rimossi email, PEC, fonti, profili social e dati fiscali del vecchio sito. Usa di nuovo **Find emails** per controllare il nuovo sito. Le recensioni si aggiornano a parte.
+
 ## Recensioni
 
 ![Due recensioni nuove vengono salvate prima di incontrare la prima già nota](docs/assets/recensioni.svg)
@@ -100,8 +120,11 @@ Apri **New → Download reviews**. Imposta **Reviews per business** da 1 a 500. 
 | --- | --- |
 | **Only those without reviews yet** | Vuoi iniziare dalle attività per cui non hai ancora salvato recensioni |
 | **All, adding only newer reviews** | Vuoi aggiornare anche le attività già visitate |
+| **All, including older reviews up to the limit** | Vuoi recuperare anche recensioni precedenti, oltre quelle già salvate |
 
-Il download procede dalle recensioni più recenti e si ferma al limite scelto o alla prima recensione già salvata. Se in passato hai scaricato solo le ultime dieci, alzare il limite a cinquanta non garantisce il recupero delle quaranta precedenti. I dati possono includere stelle, testo, lingua, date e risposta del titolare. Il nome dell’autore è disattivato per impostazione iniziale.
+L’aggiornamento delle sole novità parte dalle più recenti e si ferma alla prima già nota o al limite. Lo storico prosegue oltre quelle note e conta ogni identificativo distinto, inclusi quelli già salvati. Se hai le prime 10 e scegli 50, senza nuove pubblicazioni puoi aggiungerne fino a 40. Il risultato dipende da ciò che Maps rende disponibile. Le recensioni note non vengono riscritte.
+
+I dati possono includere stelle, testo, lingua, date e risposta del titolare. Il nome dell’autore è disattivato per impostazione iniziale.
 
 ## Pausa e ripresa
 
@@ -132,6 +155,8 @@ Apri **Export** o **Export files** e controlla il conteggio accanto al formato. 
 | **Sites with no email** | CSV | I casi senza recapito e il relativo esito |
 | **Backup** | JSONL | Tutte le schede e le recensioni, senza filtro geografico |
 
+Nei file **Places CSV** e **Sites with no email**, il prefisso internazionale viene aggiunto ai numeri nazionali riconosciuti per Italia, Germania, Spagna e Stati Uniti in base al paese della scheda. Se il paese manca o il formato è ambiguo, il prefisso non viene dedotto. Per il telefono originale usa **Places JSON**, che include anche tipo e fonte dei recapiti selezionati. Importa come testo le colonne CSV di provenienza esterna.
+
 ## Impostazioni
 
 ![Valori iniziali per Maps e recensioni, con raccolta dei nomi disattivata](docs/assets/impostazioni.svg)
@@ -139,7 +164,7 @@ Apri **Export** o **Export files** e controlla il conteggio accanto al formato. 
 Apri l’ingranaggio **Settings** e premi **Save** per applicare le modifiche dal prossimo lavoro. **Cancel** scarta la bozza.
 
 - **Email search** regola le richieste complessive al minuto, i siti controllati contemporaneamente e il tempo massimo per pagina. I valori iniziali sono 30 richieste al minuto, 5 siti e 30 secondi.
-- **Google Maps** regola la pausa tra le ricerche e le schede simultanee. **Language** cambia la lingua delle risposte di Maps. **Country** indica il paese da privilegiare. Per limitare geograficamente la ricerca usa il raggio o la vista.
+- **Google Maps** regola la pausa tra le ricerche e le schede simultanee. **Language** indica la lingua richiesta per ricerche e dettagli. I valori iniziali sono italiano e Italia. **Country** indica il paese da privilegiare. Per limitare geograficamente la ricerca usa il raggio o la vista.
 - **Reviews** imposta il limite predefinito e **Save reviewer names**. Anche con i nomi disattivati, il testo libero può contenere dati personali.
 
 ## Backup e ripristino
@@ -150,11 +175,13 @@ Apri l’ingranaggio **Settings** e premi **Save** per applicare le modifiche da
 2. Per recuperare i dati scegli **Restore → Choose a backup** e seleziona il file generato da **Backup**. Il JSONL delle sole recensioni ha un formato diverso.
 3. Conferma con **Restore**. Il ripristino aggiunge quanto manca e mantiene i valori già presenti. Controlla i totali in **Library**.
 
-**Clean up** rimuove le attività in base ai giorni trascorsi dal primo salvataggio, insieme alle relative recensioni. Con **Only places that already have an email** selezionato, le attività senza recapito rimangono. Impostare zero giorni include ogni età. **Delete everything** richiede di digitare `DELETE`. I file già scaricati restano sul computer.
+Il backup comprende anche le schede fuori zona e i metadati dei contatti disponibili. Non ripristina preferenze, lavori o storico delle ricerche. Se una riga è danneggiata può essere saltata. Conserva l’originale e confronta i conteggi dopo il ripristino.
+
+**Clean up** rimuove le attività in base ai giorni trascorsi dal primo salvataggio, insieme alle relative recensioni. Con **Only places that already have an email** selezionato, le attività senza recapito rimangono. Impostare zero giorni include ogni età. **Delete everything** richiede di digitare `DELETE` in inglese o `ELIMINA` in italiano. I file già scaricati restano sul computer.
 
 ## Dati e permessi
 
-L’archivio risiede in IndexedDB nel profilo Chrome. Durante le ricerche l’estensione contatta Maps, il servizio di geocodifica e i siti richiesti. [Consulta i permessi, i limiti e le precauzioni per i file esportati](docs/DATI.md).
+L’archivio risiede in IndexedDB nel profilo Chrome. Durante le ricerche l’estensione contatta Maps, il servizio di geocodifica e i siti richiesti. Esportazioni e backup sono file leggibili, senza cifratura applicativa. Usa solo dati e fonti che sei autorizzato a trattare. Consulta l’[informativa in italiano](docs/PRIVACY.it.md) o in [inglese](docs/PRIVACY.md).
 
 ## Sviluppo
 
@@ -162,23 +189,4 @@ L’archivio risiede in IndexedDB nel profilo Chrome. Durante le ricerche l’es
 
 Il pannello invia un comando e si aggiorna leggendo un’istantanea del registro. Il worker prende in carico un lavoro e salva il risultato insieme allo stato del lavoro in una transazione. Prima del salvataggio controlla che la ricerca sia ancora attiva. Le richieste passano da **Gate**, che gestisce attese, scadenze e interruzioni.
 
-Per compilare dai sorgenti servono Git, Node.js 22.18 o successivo e npm.
-
-```sh
-git clone https://github.com/uppifyagency/ghost-map-2.git
-cd ghost-map-2
-npm ci
-npm run verify
-```
-
-La verifica pubblica esegue TypeScript, Vitest, la compilazione e il controllo del pacchetto nella cartella `extension/`. Per provare il pacchetto con Chrome for Testing, imposta `E2E_CHROME` sul percorso dell’eseguibile e lancia `npm run smoke` dopo la verifica. In un profilo temporaneo il test apre il pannello, importa tre URL di esempio, controlla i due siti distinti nel CSV e svuota l’archivio.
-
-| Percorso | Responsabilità |
-| --- | --- |
-| [src/contract](src/contract) | Comandi, risposte e tipi condivisi |
-| [src/core](src/core) | Registro IndexedDB, coda dei lavori e gestione delle richieste |
-| [src/maps](src/maps) e [src/email](src/email) | Ricerca geografica, recensioni e contatti |
-| [src/ui](src/ui) | Pannello laterale e stato visibile |
-| [src/export](src/export) | Selezione delle righe, formati e ripristino |
-
-Questa versione pubblica contiene l’estensione standard e i test con dati di esempio. Le acquisizioni reali di Maps, i test che le richiedono e le integrazioni native dedicate restano fuori dal repository. [Ghost Map Pro](https://github.com/uppifyagency/ghost-map-pro) rimane un progetto separato.
+Per compilare dai sorgenti e provare l’estensione con dati di esempio, segui la [guida per sviluppatori](docs/DEVELOPMENT.md). Per le modifiche della versione 0.2.0 leggi il [registro delle novità](docs/CHANGELOG.md).

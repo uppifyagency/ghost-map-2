@@ -1,16 +1,22 @@
 // The coverage map of an area run, drawn from RunView.cells. One hexagon per planned cell,
 // its children smaller after a split. The state is written in the legend, never only in color.
+import { useLanguage } from './i18n';
+import { formatFor } from './format';
+import type { UiLanguage } from '../contract';
 import type { CellView } from '../contract';
 
 export type HexState = 'done' | 'partial' | 'working' | 'retrying' | 'failed' | 'waiting';
 
-export const HEX_LABEL: Readonly<Record<HexState, string>> = {
-  done: 'Searched',
-  partial: 'Partly searched',
-  working: 'Searching',
-  retrying: 'Will retry',
-  failed: 'Missing',
-  waiting: 'Waiting',
+const labels = (language: UiLanguage): Readonly<Record<HexState, string>> => {
+  const { tr } = formatFor(language);
+  return {
+    done: tr('Searched'),
+    partial: tr('Partly searched'),
+    working: tr('Searching'),
+    retrying: tr('Will retry'),
+    failed: tr('Missing'),
+    waiting: tr('Waiting'),
+  };
 };
 const ORDER: readonly HexState[] = ['done', 'partial', 'working', 'retrying', 'failed', 'waiting'];
 
@@ -56,6 +62,9 @@ const corners = (x: number, y: number, r: number): string =>
   }).join(' ');
 
 export function HexMap({ cells, numbered, class: cls }: { readonly cells: readonly CellView[]; readonly numbered: boolean; readonly class?: string }) {
+  const language = useLanguage();
+  const { it } = formatFor(language);
+  const names = labels(language);
   const { hexes, radiusKm: r } = layout(cells);
   if (hexes.length === 0) return null;
   const pad = r * 1.1;
@@ -65,13 +74,13 @@ export function HexMap({ cells, numbered, class: cls }: { readonly cells: readon
   const maxY = Math.max(...hexes.map((h) => h.y)) + pad;
   const counts = new Map<HexState, number>();
   for (const h of hexes) counts.set(h.state, (counts.get(h.state) ?? 0) + 1);
-  const summary = ORDER.filter((s) => counts.has(s)).map((s) => `${counts.get(s)} ${HEX_LABEL[s].toLowerCase()}`).join(', ');
+  const summary = ORDER.filter((s) => counts.has(s)).map((s) => it ? `${names[s]}: ${counts.get(s)}` : `${counts.get(s)} ${names[s].toLowerCase()}`).join(', ');
   return (
     <svg
       class={`hexmap ${cls ?? ''}`}
       viewBox={`${minX.toFixed(2)} ${minY.toFixed(2)} ${(maxX - minX).toFixed(2)} ${(maxY - minY).toFixed(2)}`}
       role="img"
-      aria-label={`Coverage map, ${hexes.length} cells: ${summary}`}
+      aria-label={it ? `Mappa della copertura, celle: ${hexes.length}. ${summary}` : `Coverage map, ${hexes.length} cells: ${summary}`}
     >
       {hexes.map((h) => {
         const size = (r / 2 ** h.depth) * 0.94;
@@ -91,13 +100,16 @@ export function HexMap({ cells, numbered, class: cls }: { readonly cells: readon
 }
 
 export function HexLegend({ cells }: { readonly cells: readonly CellView[] }) {
+  const language = useLanguage();
+  const { tr } = formatFor(language);
+  const names = labels(language);
   const present = new Set(layout(cells).hexes.map((h) => h.state));
   return (
-    <ul class="legend" aria-label="Map legend">
+    <ul class="legend" aria-label={tr('Map legend')}>
       {ORDER.filter((s) => present.has(s)).map((s) => (
         <li key={s}>
           <i class={`sw s-${s}`} aria-hidden="true" />
-          {HEX_LABEL[s]}
+          {names[s]}
         </li>
       ))}
     </ul>

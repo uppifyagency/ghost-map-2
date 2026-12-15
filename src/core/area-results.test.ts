@@ -1,9 +1,11 @@
 import { IDBFactory, IDBKeyRange } from 'fake-indexeddb';
 import { describe, expect, it } from 'vitest';
-import { life, placeKeyFromCid, runId, type JobInput, type PlaceKey, type PlacePatch, type RunConfig, type RunId, type SearchStamp, type Step } from '../contract';
-import { exportAreaRun } from '../export';
+import { reviewId, type LibraryFilter, type ReviewDraft, life, placeKeyFromCid, runId, type JobInput, type PlaceKey, type PlacePatch, type RunConfig, type RunId, type SearchStamp, type Step } from '../contract';
+import { exporter, backupReader, exportAreaRun } from '../export';
 import { Ledger, LedgerRefusal, type CommitPolicy, type Decision } from './ledger';
-import { area } from './test-kit';
+import { Harness, area } from './test-kit';
+import { Commands } from './commands';
+import { parseEnvelope } from '../shell/envelope';
 
 const key = (n: number): PlaceKey => {
   const k = placeKeyFromCid(String(n));
@@ -40,12 +42,12 @@ class Bench {
     return this.ledger.createRun(config, now, () => cells(jobs));
   }
 
-  async commit(id: RunId, places: readonly PlacePatch[], now: number, p: CommitPolicy = DONE): Promise<void> {
+  async commit(id: RunId, places: readonly PlacePatch[], now: number, p: CommitPolicy = DONE, reviews: readonly ReviewDraft[] = []): Promise<void> {
     const meta = await this.ledger.meta();
     const lease = await this.ledger.lease({ life: life(meta.life), now, slots: () => () => true, token: () => `t${++this.tokens}`, until: () => now + 1_000 });
     const job = lease.jobs.find((j) => j.runId === id);
     if (job === undefined || job.lease === null || job.state.tag !== 'leased') throw new Error(`no pending job for ${id}`);
-    const r = await this.ledger.commit({ life: job.state.life, lease: job.lease, epoch: meta.epoch, jobId: job.id, step: step(places), now, host: 'www.google.com', policy: p });
+    const r = await this.ledger.commit({ life: job.state.life, lease: job.lease, epoch: meta.epoch, jobId: job.id, step: { ...step(places), reviews }, now, host: 'www.google.com', policy: p });
     if (r.tag !== 'committed') throw new Error(`refused: ${r.reason}`);
     // A new life returns the other jobs this lease took to pending.
     await this.ledger.startLife(now);
@@ -266,5 +268,78 @@ describe('area results of a ledger written before observations', () => {
     b = await b.reopen();
     expect(await refusal(b.ledger.areaResults(runId('r-old')))).toBe('invalid');
     expect(keysOf(await b.ledger.areaResults(id))).toEqual([key(1)]);
+  });
+});
+
+describe('Library', () => {
+  const filter: LibraryFilter = { area: null, query: '', email: 'all', source: 'all', website: false, phone: false, reviews: false };
+  async function commands(ledger: Ledger) {
+    const h = new Harness();
+    const { engine } = await h.wake();
+    return new Commands({
+      ledger, engine, clock: h.time, exporter, backup: backupReader, geocode: async () => null,
+      openMapsTab: async () => false, readMapView: async () => ({ tag: 'no-maps-tab' }),
+    });
+  }
+
+  it('uses the selected observations, shape, cleaned addresses and matching reviews for every format', async () => {
+    const b = await Bench.open();
+    const wide = await b.run(area(), 1);
+    const places: PlacePatch[] = found(1, 2, 3, 4).map((p, i) => ({
+      ...p, city: 'Port', latitude: i === 1 ? 45.69 : 45.65, longitude: 13.77,
+      emails: i === 2 ? [] : ['info@hotel.test'], emailStatus: i === 2 ? 'no_email' : 'found',
+    }));
+    const reviews: ReviewDraft[] = places.map(({ key }) => ({
+      placeKey: key, reviewId: reviewId(key), text: key, rating: 5, language: null, publishedAt: null, editedAt: null, ownerReply: null, author: null,
+    }));
+    await b.commit(wide, places, 10, DONE, reviews);
+    const narrow = await b.run(area(['bar'], 1), 1, 20);
+    await b.commit(narrow, places.slice(0, 3), 30);
+    const c = await commands((await b.reopen()).ledger);
+    const scoped = { ...filter, area: narrow, query: ' PORT place ', reviews: true };
+    const r = await c.handle({ type: 'library', filter: scoped, page: 10 });
+    if (!r.ok) throw Error(r.error.message);
+    expect(r.value.history.map(h => h.run.id)).toEqual([narrow, wide]);
+    expect(r.value.page).toBe(0);
+    expect(r.value.rows.map(row => [row.place.key, row.observedAt, row.included])).toEqual([
+      [key(1), 30, true], [key(2), 30, false], [key(3), 30, true],
+    ]);
+    expect(r.value.preview).toEqual({ 'places-csv': 2, 'places-json': 2, 'emails-md': 1, 'failed-csv': 1, 'reviews-csv': 2, 'reviews-jsonl': 2 });
+    const formats: readonly (keyof typeof r.value.preview)[] = ['places-csv', 'places-json', 'emails-md', 'failed-csv', 'reviews-csv', 'reviews-jsonl'];
+    for (const format of formats) {
+      const file = await c.handle({ type: 'export', filter: scoped, format });
+      if (!file.ok) throw Error(file.error.message);
+      expect(file.value.rows).toBe(r.value.preview[format]);
+      expect(file.value.text).not.toMatch(/Place [24]|cid:[24]/);
+    }
+    const backup = await c.handle({ type: 'export', filter: scoped, format: 'backup-jsonl' });
+    expect(backup).toMatchObject({ ok: true, value: { rows: 8, outOfRadius: 0 } });
+    expect(await c.handle({ type: 'library', filter: { ...filter, area: wide }, page: 0 }))
+      .toMatchObject({ ok: true, value: { preview: { 'places-csv': 4 } } });
+    expect(await c.handle({ type: 'export', filter: { ...filter, area: runId('unknown') }, format: 'places-json' }))
+      .toMatchObject({ ok: false, error: { code: 'not_found' } });
+  });
+
+  it('keeps map targets and exports across pages while limiting full records', async () => {
+    const b = await Bench.open();
+    await b.ledger.importPlaces(found(...Array.from({ length: 25 }, (_, i) => i + 100)), 1);
+    const c = await commands(b.ledger);
+    const r = await c.handle({ type: 'library', filter, page: 0 });
+    if (!r.ok) throw Error(r.error.message);
+    expect(r.value.rows).toHaveLength(20);
+    expect(r.value.points).toHaveLength(25);
+    expect(r.value.points[20]).toEqual({ key: key(120), title: 'Place 120', latitude: null, longitude: null, page: 1 });
+    const next = await c.handle({ type: 'library', filter, page: 1 });
+    if (!next.ok) throw Error(next.error.message);
+    expect(next.value.rows[0]?.place.key).toBe(r.value.points[20]?.key);
+    expect(await c.handle({ type: 'export', filter, format: 'places-csv' })).toMatchObject({ value: { rows: 25 } });
+  });
+
+  it('rejects malformed queries without widening the export scope', () => {
+    for (const command of [
+      { type: 'library', page: -1, filter },
+      { type: 'library', page: 0, filter: { ...filter, area: ['a', 'b'] } },
+      { type: 'export', format: 'places-json', filter: { ...filter, phone: 'true' } },
+    ]) expect(parseEnvelope({ gm2: 1, command }).ok).toBe(false);
   });
 });

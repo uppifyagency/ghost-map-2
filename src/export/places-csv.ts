@@ -56,7 +56,7 @@ export const cidOf = (p: Pick<Place, 'key'>): string => (p.key.startsWith('cid:'
 export const LEGACY_COLUMNS: readonly Column[] = [
   { header: 'Title', cell: (p) => text(p.title) },
   { header: 'Category', cell: (p) => text(p.category) },
-  { header: 'Phone', cell: (p) => phoneCell(p.phone) },
+  { header: 'Phone', cell: (p) => phoneCell(p.phone, p.countryCode) },
   { header: 'Website', cell: (p) => text(p.website) },
   { header: 'Email', cell: (p) => escapeCsv(selection.emailsOf(p).join(', ')) },
   { header: 'Scrape Status', cell: (p) => text(scrapeStatus(p)) },

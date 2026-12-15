@@ -15,7 +15,7 @@ import {
   type Settings,
 } from '../contract';
 import { parseAreaShape, parsePlacePatch } from '../export/backup';
-import { ParseFail, arrayOf, int, isRecord, keyOf, nonEmpty, num, object, oneOf, str, type Parser } from '../export/parse';
+import { ParseFail, arrayOf, nullable, int, isRecord, keyOf, nonEmpty, num, object, oneOf, str, type Parser } from '../export/parse';
 
 const fail = (what: string): never => {
   throw new ParseFail(what);
@@ -45,9 +45,9 @@ const parseRunConfig: Parser<RunConfig> = (v) => {
       return { kind: 'area', ...a };
     }
     case 'enrich':
-      return { kind: 'enrich', scope: oneOf('missing-phone-or-website')(v['scope']) };
+      return { kind: 'enrich', scope: oneOf('missing-phone-or-website', 'refresh')(v['scope']) };
     case 'reviews':
-      return { kind: 'reviews', perPlace: int(v['perPlace']), scope: oneOf('all', 'without-reviews')(v['scope']) };
+      return { kind: 'reviews', perPlace: int(v['perPlace']), scope: oneOf('all', 'without-reviews', 'history')(v['scope']) };
     case 'email':
       return { kind: 'email', scope: oneOf('pending', 'retry-failed')(v['scope']) };
     case 'restore':
@@ -57,11 +57,19 @@ const parseRunConfig: Parser<RunConfig> = (v) => {
   }
 };
 
-const parseSettings: Parser<Settings> = object({
+const settingsFields = object({
+  uiLanguage: oneOf('en', 'it'),
   email: object({ requestsPerMinute: num, concurrency: num, timeoutMs: num }),
   maps: object({ minGapMs: num, concurrency: num, language: keyOf(MAPS_LANGUAGES), country: keyOf(MAPS_COUNTRIES) }),
   reviews: object({ perPlace: num, collectAuthorName: bool }),
 });
+
+const libraryFilter = object({
+  area: nullable(id), query: str, source: oneOf('all', 'maps', 'import'),
+  email: oneOf('all', 'with', 'without'), phone: bool, website: bool, reviews: bool,
+});
+const parseSettings: Parser<Settings> = (v) =>
+  settingsFields(isRecord(v) && !Object.hasOwn(v, 'uiLanguage') ? { ...v, uiLanguage: 'en' } : v);
 
 const FORMATS = ['places-csv', 'emails-md', 'places-json', 'reviews-csv', 'reviews-jsonl', 'failed-csv', 'backup-jsonl'] as const satisfies readonly ExportFormat[];
 
@@ -84,7 +92,11 @@ const COMMANDS: { readonly [T in Command['type']]: (v: Record<string, unknown>) 
   'watch-state': () => ({ type: 'watch-state' }),
   geocode: (v) => ({ type: 'geocode', query: str(v['query']) }),
   'import-websites': (v) => ({ type: 'import-websites', fileName: str(v['fileName']), hosts: arrayOf(str)(v['hosts']) }),
-  export: (v) => ({ type: 'export', format: oneOf(...FORMATS)(v['format']) }),
+  library: (v) => ({ type: 'library', filter: libraryFilter(v['filter']), page: int(v['page']) }),
+  export: (v) => ({
+    type: 'export', format: oneOf(...FORMATS)(v['format']),
+    ...(v['filter'] === undefined ? {} : { filter: libraryFilter(v['filter']) }),
+  }),
   'restore-backup': (v) => ({ type: 'restore-backup', fileName: str(v['fileName']), text: str(v['text']) }),
   'save-settings': (v) => ({ type: 'save-settings', settings: parseSettings(v['settings']) }),
   cleanup: (v) => ({ type: 'cleanup', olderThanDays: num(v['olderThanDays']), onlyWithEmail: bool(v['onlyWithEmail']) }),

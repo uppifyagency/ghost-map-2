@@ -1,4 +1,7 @@
 // The home page: what is running now, what to do next, the library and the activity log.
+import { useLanguage } from './i18n';
+import { formatFor } from './format';
+import type { UiLanguage } from '../contract';
 import { Fragment, type ComponentChildren } from 'preact';
 import { useLayoutEffect, useState } from 'preact/hooks';
 import type { Activity, RunConfig, RunId, RunKind, RunView } from '../contract';
@@ -6,8 +9,7 @@ import { rectSizeKm } from '../core/geo';
 import { Icon, type IconName } from './icons';
 import { HexLegend, HexMap } from './hexmap';
 import { usePanel } from './context';
-import { KIND_NAME, JOB_UNIT, OUTCOME_TEXT, YIELD_UNIT, activeLabel, age, ago, placesFoundLine, count, eta, percent, plural } from './format';
-import { BLOCKED_TEXT, isLive, mainTally, nextActions, primaryFor, progressLine, runName, runTruth, type Truth } from './truth';
+import { displayedCoverage, saturatedLeaves, truthFor, type Truth } from './truth';
 import { Button, Fact, Num, Pill, TallyBar } from './widgets';
 
 const KIND_ICON: Readonly<Record<RunKind, IconName>> = {
@@ -28,6 +30,8 @@ export function heroRun(runs: readonly RunView[]): RunView | null {
 }
 
 export function MapHero({ rv }: { readonly rv: RunView }) {
+  const language = useLanguage();
+  const { runTruth } = truthFor(language);
   return (
     <div class="map-hero">
       <HexMap cells={rv.cells} numbered={runTruth(rv).tag === 'incomplete'} class="hero" />
@@ -41,11 +45,13 @@ function blockedSince(activity: readonly Activity[], cause: string): number | nu
 }
 
 /** The card's second line, as phrases that each wrap as one piece: "53 of 97 searches done", "about 38 min left (estimate)". */
-function subtitle(rv: RunView, truth: Truth, now: number): readonly string[] {
+function subtitle(language: UiLanguage, rv: RunView, truth: Truth, now: number): readonly string[] {
+  const { it, ago, eta } = formatFor(language);
+  const { progressLine } = truthFor(language);
   const progress = progressLine(rv);
   if (truth.tag === 'working') return [progress, eta(rv.etaMs)].filter((x) => x !== null);
-  if (rv.run.endedAt !== null) return [`Ended ${ago(rv.run.endedAt, now)}`];
-  return [progress ?? `Started ${ago(rv.run.createdAt, now)}`];
+  if (rv.run.endedAt !== null) return [`${it ? 'Fine:' : 'Ended'} ${ago(rv.run.endedAt, now)}`];
+  return [progress ?? `${it ? 'Inizio:' : 'Started'} ${ago(rv.run.createdAt, now)}`];
 }
 
 function Callout({ tone, icon, title, children }: { readonly tone: 'warn' | 'info'; readonly icon: IconName; readonly title: string; readonly children?: ComponentChildren }) {
@@ -61,10 +67,13 @@ function Callout({ tone, icon, title, children }: { readonly tone: 'warn' | 'inf
 }
 
 function RunState({ rv, truth }: { readonly rv: RunView; readonly truth: Truth }) {
+  const language = useLanguage();
+  const { tr, it, plural, ago, JOB_UNIT } = formatFor(language);
+  const { BLOCKED_TEXT, mainTally } = truthFor(language);
   const p = usePanel();
   const m = mainTally(rv);
-  const notDone = m === null ? 0 : m.tally.pending + m.tally.leased;
-  const unit = m === null ? 'jobs' : JOB_UNIT[m.kind][1];
+  const notDone = m === null ? 0 : m.tally.total - m.tally.done;
+  const unit = m === null ? (it ? 'lavori' : 'jobs') : JOB_UNIT[m.kind][1];
   switch (truth.tag) {
     case 'needs-you': {
       const text = BLOCKED_TEXT[truth.cause];
@@ -73,11 +82,12 @@ function RunState({ rv, truth }: { readonly rv: RunView; readonly truth: Truth }
         <Callout tone="warn" icon="shield" title={text.headline}>
           <p>{text.todo}</p>
           <p class="small">
-            {since === null ? '' : `Blocked ${ago(since, p.now)}. `}Saved data is safe, and blocked {unit} are tried again on resume.
+            {since === null ? '' : `${it ? 'Blocco:' : 'Blocked'} ${ago(since, p.now)}. `}
+            {it ? 'I dati salvati sono al sicuro. Alla ripresa verranno ritentate le operazioni bloccate.' : `Saved data is safe, and blocked ${unit} are tried again on resume.`}
           </p>
           {truth.cause === 'rate_limited' ? null : (
             <div class="row-btns">
-              <Button label="Resume" icon="play" busy={p.pending === `resume-${rv.run.id}`} onClick={() => void p.send({ type: 'resume-run', runId: rv.run.id }, `resume-${rv.run.id}`)} />
+              <Button label={tr('Resume')} icon="play" busy={p.pending === `resume-${rv.run.id}`} onClick={() => void p.send({ type: 'resume-run', runId: rv.run.id }, `resume-${rv.run.id}`)} />
             </div>
           )}
         </Callout>
@@ -85,18 +95,18 @@ function RunState({ rv, truth }: { readonly rv: RunView; readonly truth: Truth }
     }
     case 'no-network':
       return (
-        <Callout tone="warn" icon="wifi" title="No network">
-          <p>The run stopped because requests could not reach the internet. Check the connection, then press Resume.</p>
+        <Callout tone="warn" icon="wifi" title={tr('No network')}>
+          <p>{tr('The run stopped because requests could not reach the internet. Check the connection, then press Resume.')}</p>
         </Callout>
       );
     case 'paused':
-      return <p class="state-line">Paused by you. Nothing runs until you resume.</p>;
+      return <p class="state-line">{tr('Paused by you. Nothing runs until you resume.')}</p>;
     case 'stopped':
-      return <p class="state-line">Stopped by you. {notDone > 0 ? `${plural(notDone, JOB_UNIT[m?.kind ?? 'cell'][0], unit)} were not done.` : ''}</p>;
+      return <p class="state-line">{tr('Stopped by you.')} {notDone > 0 ? it ? `Da completare: ${plural(notDone, JOB_UNIT[m?.kind ?? 'cell'][0], unit)}.` : `${plural(notDone, JOB_UNIT[m?.kind ?? 'cell'][0], unit)} ${notDone === 1 ? 'was' : 'were'} not done.` : ''}</p>;
     case 'incomplete':
       return (
-        <Callout tone="warn" icon="alert" title={`${plural(truth.missing, 'search', 'searches')} missing`}>
-          <p>{Math.round(rv.coveragePct ?? 0)}% of the area is covered. The missing searches are listed below with the reason.</p>
+        <Callout tone="warn" icon="alert" title={it ? plural(truth.missing, 'missing search') : `${plural(truth.missing, 'search', 'searches')} missing`}>
+          <p>{displayedCoverage(rv)}% {it ? 'della zona coperto. Sotto trovi le ricerche mancanti e i motivi.' : 'of the area is covered. The missing searches are listed below with the reason.'}</p>
         </Callout>
       );
     case 'working':
@@ -106,9 +116,13 @@ function RunState({ rv, truth }: { readonly rv: RunView; readonly truth: Truth }
 }
 
 function AreaBody({ rv, truth, hero }: { readonly rv: RunView; readonly truth: Truth; readonly hero: boolean }) {
+  const language = useLanguage();
+  const { tr, it, plural, count, OUTCOME_TEXT } = formatFor(language);
+  const { mainTally } = truthFor(language);
   const c = rv.run.config;
   if (c.kind !== 'area') return null;
   const m = mainTally(rv);
+  const capped = saturatedLeaves(rv);
   return (
     <>
       {hero ? null : (
@@ -117,29 +131,34 @@ function AreaBody({ rv, truth, hero }: { readonly rv: RunView; readonly truth: T
         </div>
       )}
       <HexLegend cells={rv.cells} />
+      {capped > 0 ? (
+        <Callout tone="warn" icon="alert" title={it ? `${plural(capped, 'search')} al limite dei risultati` : `${plural(capped, 'search', 'searches')} hit the result limit`}>
+          <p>{it ? 'Queste celle non si possono suddividere ancora. Anche con copertura completa potrebbero mancare attività.' : 'These cells cannot be split further. Some places may be missing even with full area coverage.'}</p>
+        </Callout>
+      ) : null}
       <dl class="facts">
-        <Fact label="Places found">
+        <Fact label={tr('Places found')}>
           <Num value={rv.yielded} />
         </Fact>
-        <Fact label="Searches done">
+        <Fact label={tr('Searches done')}>
           <Num value={m?.tally.done ?? 0} />
           <small>/{count(m?.tally.total ?? 0)}</small>
         </Fact>
-        <Fact label="Area covered">
-          <Num value={Math.round(rv.coveragePct ?? 0)} />
+        <Fact label={tr('Area covered')}>
+          <Num value={displayedCoverage(rv)} />
           <small>%</small>
         </Fact>
       </dl>
       <p class="meta">
-        {areaLine(c)} · {c.keywords.join(', ')}
+        {areaLine(language, c)} · {c.keywords.join(', ')}
       </p>
-      {truth.tag === 'incomplete' ? (
-        <ul class="missing" aria-label="Missing searches">
+      {(truth.tag === 'incomplete' || truth.tag === 'stopped') && rv.missingCells.length > 0 ? (
+        <ul class="missing" aria-label={tr('Missing searches')}>
           {rv.missingCells.map((mc) => (
             <li key={`${mc.cell}-${mc.keyword}`}>
-              <span class="cell-id">Cell {mc.cell}</span>
+              <span class="cell-id">{tr('Cell')} {mc.cell}</span>
               <span class="kw">{mc.keyword}</span>
-              <span class={mc.outcome === 'captcha' || mc.outcome === 'consent' || mc.outcome === 'rate_limited' ? 'why warn' : 'why'}>{OUTCOME_TEXT[mc.outcome]}</span>
+              <span class={mc.outcome === 'captcha' || mc.outcome === 'consent' || mc.outcome === 'rate_limited' ? 'why warn' : 'why'}>{mc.outcome === 'ok' ? (it ? 'Altre pagine in attesa' : 'More pages pending') : OUTCOME_TEXT[mc.outcome]}</span>
             </li>
           ))}
         </ul>
@@ -149,6 +168,9 @@ function AreaBody({ rv, truth, hero }: { readonly rv: RunView; readonly truth: T
 }
 
 function JobBody({ rv, truth }: { readonly rv: RunView; readonly truth: Truth }) {
+  const language = useLanguage();
+  const { tr, it, count, JOB_UNIT, YIELD_UNIT } = formatFor(language);
+  const { isLive, mainTally } = truthFor(language);
   const p = usePanel();
   const c = rv.run.config;
   const m = mainTally(rv);
@@ -159,7 +181,7 @@ function JobBody({ rv, truth }: { readonly rv: RunView; readonly truth: Truth })
     <>
       {m === null ? null : <TallyBar tally={m.tally} unit={JOB_UNIT[m.kind][1]} />}
       <dl class="facts">
-        <Fact label={`${cap(yieldMany)} saved`}>
+        <Fact label={it ? yieldMany : `${cap(yieldMany)} saved`}>
           <Num value={rv.yielded} />
         </Fact>
         {m === null ? null : (
@@ -169,22 +191,22 @@ function JobBody({ rv, truth }: { readonly rv: RunView; readonly truth: Truth })
           </Fact>
         )}
         {m === null ? null : (
-          <Fact label="Gave nothing">
+          <Fact label={tr('Gave nothing')}>
             <Num value={m.tally.failed} />
           </Fact>
         )}
       </dl>
-      {c.kind === 'manual' ? <p class="meta">Scroll a search in Google Maps. Every place you see is saved here.</p> : null}
+      {c.kind === 'manual' ? <p class="meta">{tr('Scroll a search in Google Maps. Every place you see is saved here.')}</p> : null}
       {c.kind === 'email' && live ? (
         <p class="meta">
-          {c.scope === 'retry-failed' ? 'Sites that gave no email before' : 'Sites not checked yet'} · {settings.email.concurrency} at once ·{' '}
-          {settings.email.requestsPerMinute} requests a minute
+          {c.scope === 'retry-failed' ? tr('Sites that gave no email before') : tr('Sites not checked yet')} · {settings.email.concurrency} {it ? 'in parallelo' : 'at once'} ·{' '}
+          {settings.email.requestsPerMinute} {it ? 'richieste al minuto' : 'requests a minute'}
         </p>
       ) : null}
       {c.kind === 'reviews' && live ? (
         <p class="meta">
-          Newest {c.perPlace} per business · {c.scope === 'all' ? 'all businesses' : 'only businesses without reviews'} · reviewer names{' '}
-          {settings.reviews.collectAuthorName ? 'on' : 'off'}
+          {it ? `Fino a ${c.perPlace} per attività` : `Newest ${c.perPlace} per business`} · {c.scope === 'history' ? (it ? 'incluse le recensioni precedenti' : 'including older reviews') : c.scope === 'all' ? tr('all businesses') : tr('only businesses without reviews')} · {it ? 'nomi degli autori' : 'reviewer names'}{' '}
+          {settings.reviews.collectAuthorName ? (it ? 'attivati' : 'on') : (it ? 'disattivati' : 'off')}
         </p>
       ) : null}
       {c.kind === 'email' && (truth.tag === 'finished' || truth.tag === 'stopped') && m !== null && m.tally.failed > 0 ? <EmailFailures retryable={m.tally.retryable} failed={m.tally.failed} /> : null}
@@ -193,15 +215,17 @@ function JobBody({ rv, truth }: { readonly rv: RunView; readonly truth: Truth })
 }
 
 function EmailFailures({ failed, retryable }: { readonly failed: number; readonly retryable: number }) {
+  const language = useLanguage();
+  const { tr, it, count, plural, OUTCOME_TEXT } = formatFor(language);
   const p = usePanel();
   const shown = p.snapshot.failures.slice(0, 4);
   return (
     <div class="failures">
       <p>
-        {plural(failed, 'site')} gave no email. {retryable > 0 ? `${count(retryable)} can be retried.` : 'None can be retried.'}
+        {plural(failed, 'site')} {it ? 'senza email.' : 'gave no email.'} {retryable > 0 ? it ? `Siti da riprovare: ${count(retryable)}.` : `${count(retryable)} can be retried.` : tr('None can be retried.')}
       </p>
       {shown.length > 0 ? (
-        <ul class="missing" aria-label="Sites without an email">
+        <ul class="missing" aria-label={tr('Sites without an email')}>
           {shown.map((f) => (
             <li key={f.placeKey}>
               <span class="kw">{f.website ?? f.title}</span>
@@ -213,7 +237,7 @@ function EmailFailures({ failed, retryable }: { readonly failed: number; readonl
       {retryable > 0 ? (
         <div class="row-btns">
           <Button
-            label={`Retry ${plural(retryable, 'site')}`}
+            label={`${it ? 'Ricontrolla' : 'Retry'} ${plural(retryable, 'site')}`}
             icon="refresh"
             busy={p.pending === 'email-retry'}
             onClick={() => void p.send({ type: 'start-run', config: { kind: 'email', scope: 'retry-failed' } }, 'email-retry')}
@@ -225,9 +249,12 @@ function EmailFailures({ failed, retryable }: { readonly failed: number; readonl
 }
 
 export function RunCard({ rv, hero }: { readonly rv: RunView; readonly hero: boolean }) {
+  const language = useLanguage();
+  const { tr, it, count, plural, activeLabel } = formatFor(language);
+  const { runTruth, runName } = truthFor(language);
   const p = usePanel();
   const truth = runTruth(rv);
-  const sub = subtitle(rv, truth, p.now);
+  const sub = subtitle(language, rv, truth, p.now);
   const headId = `run-h-${rv.run.id}`;
   const tone = truth.tag === 'needs-you' || truth.tag === 'incomplete' || truth.tag === 'no-network' ? 'warn' : truth.tag === 'working' ? 'live' : 'neutral';
   return (
@@ -253,14 +280,14 @@ export function RunCard({ rv, hero }: { readonly rv: RunView; readonly hero: boo
       </header>
       <RunState rv={rv} truth={truth} />
       {(rv.outcomes.parse_error ?? 0) > 0 ? (
-        <Callout tone="warn" icon="alert" title={`${plural(rv.outcomes.parse_error ?? 0, 'page')} changed shape`}>
-          <p>Google answered with a page Ghost Map cannot read. Retrying will not help until the extension is updated.</p>
+        <Callout tone="warn" icon="alert" title={it ? `Struttura cambiata: ${plural(rv.outcomes.parse_error ?? 0, 'page')}` : `${plural(rv.outcomes.parse_error ?? 0, 'page')} changed shape`}>
+          <p>{tr('Google answered with a page Ghost Map cannot read. Retrying will not help until the extension is updated.')}</p>
         </Callout>
       ) : null}
       {rv.run.config.kind === 'area' ? <AreaBody rv={rv} truth={truth} hero={hero} /> : <JobBody rv={rv} truth={truth} />}
       {rv.active.length > 0 ? (
         <div class="active">
-          <h4>Working on</h4>
+          <h4>{tr('Working on')}</h4>
           <ul>
             {rv.active.slice(0, 5).map((a, i) => (
               <li key={`${a.subject}#${i}`}>
@@ -268,7 +295,7 @@ export function RunCard({ rv, hero }: { readonly rv: RunView; readonly hero: boo
                 <span>{activeLabel(a)}</span>
               </li>
             ))}
-            {rv.active.length > 5 ? <li class="more">and {count(rv.active.length - 5)} more</li> : null}
+            {rv.active.length > 5 ? <li class="more">{it ? `e altri ${count(rv.active.length - 5)}` : `and ${count(rv.active.length - 5)} more`}</li> : null}
           </ul>
         </div>
       ) : null}
@@ -278,6 +305,9 @@ export function RunCard({ rv, hero }: { readonly rv: RunView; readonly hero: boo
 
 /** A second live run, one line at the top of "Now", while its own card is off screen. */
 function Strip({ rv, away }: { readonly rv: RunView; readonly away: boolean }) {
+  const language = useLanguage();
+  const { KIND_NAME } = formatFor(language);
+  const { runTruth, progressLine } = truthFor(language);
   const truth = runTruth(rv);
   const progress = progressLine(rv);
   return (
@@ -343,6 +373,9 @@ function useOffscreenCards(ids: readonly RunId[]): ReadonlySet<RunId> {
 }
 
 export function NowSection({ runs, hero }: { readonly runs: readonly RunView[]; readonly hero: RunView | null }) {
+  const language = useLanguage();
+  const { tr } = formatFor(language);
+  const { isLive } = truthFor(language);
   const live = runs.filter(isLive);
   const strips = live.length > 1 ? live.slice(1) : [];
   const off = useOffscreenCards(strips.map((rv) => rv.run.id));
@@ -350,7 +383,7 @@ export function NowSection({ runs, hero }: { readonly runs: readonly RunView[]; 
   return (
     <section aria-labelledby="sec-now">
       <h2 class="sec" id="sec-now">
-        Now
+        {tr('Now')}
       </h2>
       {strips.length > 0 ? (
         <div class="strips">
@@ -367,13 +400,16 @@ export function NowSection({ runs, hero }: { readonly runs: readonly RunView[]; 
 }
 
 export function NextSection() {
+  const language = useLanguage();
+  const { tr } = formatFor(language);
+  const { nextActions } = truthFor(language);
   const p = usePanel();
   const items = nextActions(p.snapshot, p.now);
   if (items.length === 0) return null;
   return (
     <section aria-labelledby="sec-next">
       <h2 class="sec" id="sec-next">
-        Next
+        {tr('Next')}
       </h2>
       <div class="card list-card">
         {items.map((it) => (
@@ -385,6 +421,9 @@ export function NextSection() {
 }
 
 export function LibrarySection() {
+  const language = useLanguage();
+  const { tr, it, percent, plural } = formatFor(language);
+  const { primaryFor } = truthFor(language);
   const p = usePanel();
   const t = p.snapshot.totals;
   const exportIsPrimary = primaryFor(p.snapshot, p.now).action.kind === 'sheet';
@@ -401,23 +440,29 @@ export function LibrarySection() {
   return (
     <section aria-labelledby="sec-library">
       <h2 class="sec" id="sec-library">
-        Library
+        {tr('Library')}
       </h2>
       <div class="card">
         {t.places === 0 && t.reviews === 0 ? (
-          <p class="empty-note">No places yet. They arrive from an area search, from Google Maps while you scroll, or from an imported list of websites.</p>
+          <p class="empty-note">{tr('No places yet. They arrive from an area search, from Google Maps while you scroll, or from an imported list of websites.')}</p>
         ) : (
           <ul class="rows">
-            {row('pin', 'Places', t.places, null)}
-            {row('phone', 'With phone', t.withPhone, t.places)}
-            {row('globe', 'With website', t.withWebsite, t.places)}
-            {row('mail', 'With email', t.withEmail, t.places)}
-            {row('star', `Reviews, ${plural(t.placesWithReviews, 'business', 'businesses')}`, t.reviews, null)}
+            {row('pin', tr('Places'), t.places, null)}
+            {row('download', it ? 'Luoghi nel CSV' : 'Places in CSV', t.exportablePlaces, null)}
+            {row('pin', it ? 'Fuori zona' : 'Outside search area', t.outOfRadius, null)}
+            {row('mail', it ? 'Indirizzi email esportabili' : 'Exportable email addresses', t.exportableEmails, null)}
+            {row('phone', tr('With phone'), t.withPhone, t.places)}
+            {row('globe', tr('With website'), t.withWebsite, t.places)}
+            {row('mail', tr('With email'), t.withEmail, t.places)}
+            {row('star', `${tr('Reviews')}, ${plural(t.placesWithReviews, 'business', 'businesses')}`, t.reviews, null)}
           </ul>
         )}
+        <div class="card-foot">
+          <Button kind="link" label={it ? 'Sfoglia archivio' : 'Browse library'} icon="list" onClick={() => p.open({ kind: 'library' })} />
+        </div>
         {exportIsPrimary || t.places === 0 ? null : (
           <div class="card-foot">
-            <Button kind="link" label="Export files" icon="download" onClick={() => p.open({ kind: 'export' })} />
+            <Button kind="link" label={tr('Export files')} icon="download" onClick={() => p.open({ kind: 'export' })} />
           </div>
         )}
       </div>
@@ -425,7 +470,8 @@ export function LibrarySection() {
   );
 }
 
-function activityLine(a: Activity): { readonly icon: IconName; readonly text: string; readonly tone: 'plain' | 'warn' | 'ok' } {
+function activityLine(language: UiLanguage, a: Activity): { readonly icon: IconName; readonly text: string; readonly tone: 'plain' | 'warn' | 'ok' } {
+  const { it, plural, jobLabel, placesFoundLine, OUTCOME_TEXT, KIND_NAME } = formatFor(language);
   switch (a.type) {
     case 'place-found':
       return { icon: 'pin', text: placesFoundLine(a.title, a.count), tone: 'plain' };
@@ -434,29 +480,39 @@ function activityLine(a: Activity): { readonly icon: IconName; readonly text: st
     case 'reviews-saved':
       return { icon: 'star', text: `${a.title}: ${plural(a.count, 'review')}`, tone: 'plain' };
     case 'job-failed':
-      return { icon: 'alert', text: `${a.subject}: ${OUTCOME_TEXT[a.outcome]}`, tone: a.outcome === 'captcha' || a.outcome === 'consent' || a.outcome === 'rate_limited' ? 'warn' : 'plain' };
+      return { icon: 'alert', text: `${jobLabel(a.jobKind, a.subject)}: ${OUTCOME_TEXT[a.outcome]}`, tone: a.outcome === 'captcha' || a.outcome === 'consent' || a.outcome === 'rate_limited' ? 'warn' : 'plain' };
     case 'blocked':
-      return { icon: 'shield', text: `Blocked by ${OUTCOME_TEXT[a.outcome].toLowerCase()} on ${a.host}`, tone: 'warn' };
-    case 'run-ended':
-      return { icon: a.status === 'done' ? 'check' : 'stop', text: `${KIND_NAME[a.runKind]} ${a.status === 'done' ? 'finished' : a.status}`, tone: a.status === 'done' ? 'ok' : 'plain' };
+      return { icon: 'shield', text: it ? `Blocco su ${a.host}: ${OUTCOME_TEXT[a.outcome]}` : `Blocked by ${OUTCOME_TEXT[a.outcome].toLowerCase()} on ${a.host}`, tone: 'warn' };
+    case 'run-ended': {
+      const feminine = a.runKind === 'area' || a.runKind === 'email';
+      const status = {
+        done: feminine ? 'conclusa' : 'concluso',
+        stopped: feminine ? 'interrotta' : 'interrotto',
+        paused: 'in pausa',
+        running: 'in corso',
+      }[a.status];
+      return { icon: a.status === 'done' ? 'check' : 'stop', text: it ? `${KIND_NAME[a.runKind]} ${status}` : `${KIND_NAME[a.runKind]} ${a.status === 'done' ? 'finished' : a.status}`, tone: a.status === 'done' ? 'ok' : 'plain' };
+    }
   }
 }
 
 export function ActivitySection() {
+  const language = useLanguage();
+  const { tr, age } = formatFor(language);
   const p = usePanel();
   const list = p.snapshot.activity.slice(0, 12);
   return (
     <section aria-labelledby="sec-activity">
       <h2 class="sec" id="sec-activity">
-        Recent activity
+        {tr('Recent activity')}
       </h2>
       <div class="card">
         {list.length === 0 ? (
-          <p class="empty-note">Nothing yet. Every place, email and review saved shows up here with its time, and stays after you close the panel.</p>
+          <p class="empty-note">{tr('Nothing yet. Every place, email and review saved shows up here with its time, and stays after you close the panel.')}</p>
         ) : (
           <ol class="timeline">
             {list.map((a) => {
-              const line = activityLine(a);
+              const line = activityLine(language, a);
               return (
                 <li key={a.seq} class={`t-${line.tone}`}>
                   <Icon name={line.icon} />
@@ -472,13 +528,14 @@ export function ActivitySection() {
   );
 }
 
-function areaLine(c: Extract<RunConfig, { kind: 'area' }>): string {
+function areaLine(language: UiLanguage, c: Extract<RunConfig, { kind: 'area' }>): string {
+  const { it, areaLabel } = formatFor(language);
   switch (c.shape.kind) {
     case 'circle':
-      return `${c.shape.radiusKm} km around ${c.label}`;
+      return `${c.shape.radiusKm} km ${it ? 'intorno a' : 'around'} ${c.label}`;
     case 'rect': {
       const { widthKm, heightKm } = rectSizeKm(c.shape.bounds);
-      return `${widthKm.toFixed(1)} × ${heightKm.toFixed(1)} km · ${c.label}`;
+      return `${widthKm.toFixed(1)} × ${heightKm.toFixed(1)} km · ${areaLabel(c)}`;
     }
   }
 }

@@ -93,7 +93,7 @@ describe('failed-csv', () => {
     expect(file.fileName).toBe('ghost_map_failed_2026-12-14.csv');
     expect(file.text.startsWith('﻿Business Name,Website,Phone,Category,Error Reason,Google Maps URL\n')).toBe(true);
     expect(parseCsv(file.text).slice(1)).toEqual([
-      ['Nessuna', 'https://n.example', '="+393331234567"', 'No Email Found', 'Scraped but no email found', ''],
+      ['Nessuna', 'https://n.example', '="3331234567"', 'No Email Found', 'Scraped but no email found', ''],
       ['Errore', 'https://e.example', '', 'Error/Timeout', 'The site could not be read', ''],
       ['Bloccato', 'https://b.example', '', 'Blocked', 'The site refused the request', ''],
       ['Filtrate', 'https://f.example', '', 'No Email Found', 'Only filtered addresses found', ''],
