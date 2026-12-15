@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="250" viewBox="0 0 960 250" role="img" aria-labelledby="title desc">
+<title id="title">Come funziona il motore</title><desc id="desc">Il pannello invia i comandi al worker. IndexedDB conserva lo stato e Gate regola le richieste.</desc>
+<style>text{font-family:Arial,Helvetica,sans-serif}
+ @media (prefers-reduced-motion:no-preference){
+ .flow{animation:move 3s ease-in-out infinite}
+ .pop{animation:up 5s ease-in-out infinite}
+ .scan{animation:scan 5s ease-in-out infinite}
+ .trace{stroke-dasharray:100;animation:draw 6s ease-in-out infinite}
+ .glow{animation:shine 4s ease-in-out infinite}
+ @keyframes move{0%,10%{transform:translateX(0);opacity:0}20%,75%{opacity:1}90%,100%{transform:translateX(62px);opacity:0}}
+ @keyframes up{0%,10%,100%{transform:translateY(5px);opacity:.68}25%,85%{transform:none;opacity:1}}
+ @keyframes scan{0%,100%{transform:translateY(0)}50%{transform:translateY(100px)}}
+ @keyframes draw{0%,5%{stroke-dashoffset:100}65%,90%{stroke-dashoffset:0}100%{opacity:0}}
+ @keyframes shine{0%,100%{opacity:.42}40%,70%{opacity:1}}
+ }</style>
+<rect x="0" y="0" width="960" height="250" rx="22" fill="#f1f6fc" stroke="none"/>
+<rect x="25" y="36" width="200" height="177" rx="16" fill="#102949" stroke="none"/><text x="125" y="94" font-size="25" fill="#ffffff" font-weight="700" text-anchor="middle">Pannello</text><text x="125" y="148" font-size="20" fill="#b8f3df" font-weight="500" text-anchor="middle">Comandi</text><path d="M241 125h80m-11 -10 11 10-11 10" stroke="#165fc8" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round" /><g class="flow" style="animation-delay:0s"><circle cx="241" cy="125" r="5" fill="#165fc8" stroke="none" stroke-width="2"/></g><rect x="328" y="36" width="242" height="177" rx="16" fill="#ffffff" stroke="#c6d8ee"/><text x="449" y="89" font-size="25" fill="#102949" font-weight="700" text-anchor="middle">Worker</text><rect x="369" y="119" width="160" height="36" rx="18" fill="#e5efff" stroke="none"/><text x="449.0" y="144" font-size="19" fill="#165fc8" font-weight="700" text-anchor="middle">Coda lavori</text><path d="M570 126H638V67H720M638 126V182H720" stroke="#c6d8ee" stroke-width="6" fill="none" stroke-linecap="round" stroke-linejoin="round" /><path d="M570 126H638V67H720M638 126V182H720" stroke="#165fc8" stroke-width="5" fill="none" stroke-linecap="round" stroke-linejoin="round" class="trace" pathLength="100"/><rect x="704" y="23" width="235" height="90" rx="14" fill="#ffffff" stroke="#c6d8ee"/><text x="727" y="62" font-size="23" fill="#165fc8" font-weight="700" text-anchor="start">IndexedDB</text><text x="727" y="92" font-size="19" fill="#102949" font-weight="500" text-anchor="start">Stato e risultati</text><rect x="704" y="137" width="235" height="90" rx="14" fill="#ffffff" stroke="#c6d8ee"/><text x="727" y="176" font-size="23" fill="#165fc8" font-weight="700" text-anchor="start">Gate</text><text x="727" y="206" font-size="19" fill="#102949" font-weight="500" text-anchor="start">Richieste di rete</text>
+</svg>

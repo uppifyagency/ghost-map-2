@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="250" viewBox="0 0 960 250" role="img" aria-labelledby="title desc">
+<title id="title">Importazione di siti</title><desc id="desc">Due pagine di luna.example e una di porto.example diventano due siti.</desc>
+<style>text{font-family:Arial,Helvetica,sans-serif}
+ @media (prefers-reduced-motion:no-preference){
+ .flow{animation:move 3s ease-in-out infinite}
+ .pop{animation:up 5s ease-in-out infinite}
+ .scan{animation:scan 5s ease-in-out infinite}
+ .trace{stroke-dasharray:100;animation:draw 6s ease-in-out infinite}
+ .glow{animation:shine 4s ease-in-out infinite}
+ @keyframes move{0%,10%{transform:translateX(0);opacity:0}20%,75%{opacity:1}90%,100%{transform:translateX(62px);opacity:0}}
+ @keyframes up{0%,10%,100%{transform:translateY(5px);opacity:.68}25%,85%{transform:none;opacity:1}}
+ @keyframes scan{0%,100%{transform:translateY(0)}50%{transform:translateY(100px)}}
+ @keyframes draw{0%,5%{stroke-dashoffset:100}65%,90%{stroke-dashoffset:0}100%{opacity:0}}
+ @keyframes shine{0%,100%{opacity:.42}40%,70%{opacity:1}}
+ }</style>
+<rect x="0" y="0" width="960" height="250" rx="22" fill="#f1f6fc" stroke="none"/>
+<rect x="32" y="26" width="402" height="198" rx="16" fill="#ffffff" stroke="#c6d8ee"/><text x="55" y="65" font-size="24" fill="#165fc8" font-weight="700" text-anchor="start">siti.csv</text><text x="55" y="104" font-size="21" fill="#102949" font-weight="500" text-anchor="start">luna.example</text><circle cx="401" cy="97" r="7" fill="#165fc8" stroke="none" stroke-width="2"/><text x="55" y="147" font-size="21" fill="#102949" font-weight="500" text-anchor="start">www.luna.example/menu</text><circle cx="401" cy="140" r="7" fill="#165fc8" stroke="none" stroke-width="2"/><text x="55" y="190" font-size="21" fill="#102949" font-weight="500" text-anchor="start">porto.example</text><circle cx="401" cy="183" r="7" fill="#087562" stroke="none" stroke-width="2"/><path d="M415 97H470L504 120H555M415 140H470L504 120M415 183H555" stroke="#c6d8ee" stroke-width="6" fill="none" stroke-linecap="round" stroke-linejoin="round" /><path d="M415 97H470L504 120H555M415 140H470L504 120M415 183H555" stroke="#165fc8" stroke-width="5" fill="none" stroke-linecap="round" stroke-linejoin="round" class="trace" pathLength="100"/><text x="579" y="66" font-size="27" fill="#102949" font-weight="700" text-anchor="start">2 siti distinti</text><g class="pop" style="animation-delay:0.0s"><rect x="567" y="96" width="351" height="48" rx="11" fill="#ffffff" stroke="#c6d8ee"/><circle cx="598" cy="120" r="13" fill="#b8f3df" stroke="none" stroke-width="2"/><path d="M592 120l4 4 8-9" stroke="#087562" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round" /><text x="626" y="127" font-size="21" fill="#102949" font-weight="600" text-anchor="start">luna.example</text></g><g class="pop" style="animation-delay:0.7s"><rect x="567" y="159" width="351" height="48" rx="11" fill="#ffffff" stroke="#c6d8ee"/><circle cx="598" cy="183" r="13" fill="#b8f3df" stroke="none" stroke-width="2"/><path d="M592 183l4 4 8-9" stroke="#087562" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round" /><text x="626" y="190" font-size="21" fill="#102949" font-weight="600" text-anchor="start">porto.example</text></g>
+</svg>

@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="250" viewBox="0 0 960 250" role="img" aria-labelledby="title desc">
+<title id="title">Installazione</title><desc id="desc">Estrai lo ZIP. In Chrome seleziona la cartella contenente manifest.json.</desc>
+<style>text{font-family:Arial,Helvetica,sans-serif}
+ @media (prefers-reduced-motion:no-preference){
+ .flow{animation:move 3s ease-in-out infinite}
+ .pop{animation:up 5s ease-in-out infinite}
+ .scan{animation:scan 5s ease-in-out infinite}
+ .trace{stroke-dasharray:100;animation:draw 6s ease-in-out infinite}
+ .glow{animation:shine 4s ease-in-out infinite}
+ @keyframes move{0%,10%{transform:translateX(0);opacity:0}20%,75%{opacity:1}90%,100%{transform:translateX(62px);opacity:0}}
+ @keyframes up{0%,10%,100%{transform:translateY(5px);opacity:.68}25%,85%{transform:none;opacity:1}}
+ @keyframes scan{0%,100%{transform:translateY(0)}50%{transform:translateY(100px)}}
+ @keyframes draw{0%,5%{stroke-dashoffset:100}65%,90%{stroke-dashoffset:0}100%{opacity:0}}
+ @keyframes shine{0%,100%{opacity:.42}40%,70%{opacity:1}}
+ }</style>
+<rect x="0" y="0" width="960" height="250" rx="22" fill="#f1f6fc" stroke="none"/>
+<path d="M78 39h68l26 26v102h-94z" stroke="#165fc8" stroke-width="3" fill="#ffffff" stroke-linecap="round" stroke-linejoin="round" /><path d="M146 39v26h26M95 133h60m-60 15h40" stroke="#165fc8" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round" /><rect x="66" y="78" width="94" height="38" rx="7" fill="#165fc8" stroke="none"/><text x="113" y="104" font-size="20" fill="#ffffff" font-weight="700" text-anchor="middle">ZIP</text><text x="125" y="213" font-size="22" fill="#102949" font-weight="700" text-anchor="middle">Scarica</text><path d="M231 104h80m-11 -10 11 10-11 10" stroke="#165fc8" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round" /><g class="flow" style="animation-delay:0s"><circle cx="231" cy="104" r="5" fill="#165fc8" stroke="none" stroke-width="2"/></g><path d="M352 64h70l18 19h104v83H352Z" stroke="#165fc8" stroke-width="3" fill="#bcd9ff" stroke-linecap="round" stroke-linejoin="round" /><path d="M352 166l14-73h192l-14 73z" stroke="#165fc8" stroke-width="3" fill="#ffffff" stroke-linecap="round" stroke-linejoin="round" /><text x="455" y="137" font-size="21" fill="#165fc8" font-weight="700" text-anchor="middle">manifest.json</text><text x="450" y="213" font-size="22" fill="#102949" font-weight="700" text-anchor="middle">Estrai la cartella</text><path d="M603 104h80m-11 -10 11 10-11 10" stroke="#165fc8" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round" /><g class="flow" style="animation-delay:0s"><circle cx="603" cy="104" r="5" fill="#165fc8" stroke="none" stroke-width="2"/></g><rect x="716" y="36" width="202" height="132" rx="14" fill="#ffffff" stroke="#c6d8ee"/><path d="M716 68h202" stroke="#c6d8ee" stroke-width="1" fill="none" stroke-linecap="round" stroke-linejoin="round" /><circle cx="734" cy="52" r="4" fill="#165fc8" stroke="none" stroke-width="2"/><circle cx="748" cy="52" r="4" fill="#66aaff" stroke="none" stroke-width="2"/><circle cx="762" cy="52" r="4" fill="#72d7ba" stroke="none" stroke-width="2"/><rect x="738" y="91" width="157" height="49" rx="9" fill="#165fc8" stroke="none"/><text x="817" y="122" font-size="22" fill="#ffffff" font-weight="700" text-anchor="middle">Carica</text><g class="pop" style="animation-delay:0s"><path d="M856 115l5 36 9-10 12 16 7-6-12-15 13-4Z" stroke="#102949" stroke-width="2" fill="#ffffff" stroke-linecap="round" stroke-linejoin="round" /></g><text x="817" y="213" font-size="22" fill="#102949" font-weight="700" text-anchor="middle">Apri in Chrome</text>
+</svg>
