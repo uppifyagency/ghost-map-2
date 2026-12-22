@@ -16,6 +16,8 @@ export type LibraryFilter = {
   readonly contact?: 'all' | 'none' | ContactStatus;
   /** One tag, case ignored. Absent or empty means any. */
   readonly tag?: string;
+  /** Only places with a tracked field changed in the last `CHANGE_LIMITS.recentDays` days. Absent means false. */
+  readonly changed?: boolean;
 };
 
 export type LibraryRow = {

@@ -1,6 +1,7 @@
 // One entry point for every Command. Stop and Pause abort the work in memory,
 // write the status, and only then reply.
 import {
+  CHANGE_LIMITS,
   LIBRARY_PAGE_SIZE,
   placeKeyFromImport,
   type Annotation,
@@ -12,7 +13,9 @@ import {
   type Exporter,
   type JobInput,
   type LatLon,
+  type LibraryFilter,
   type MapViewReading,
+  type PlaceChange,
   type PlacePatch,
   type Reply,
   type ReviewDraft,
@@ -65,6 +68,7 @@ export class Commands {
   constructor(deps: CommandDeps) {
     const { ledger, engine, clock } = deps;
     const storage: StorageEstimate = deps.storage ?? (async () => ({ usedBytes: 0, quotaBytes: 0 }));
+    const changedSince = (filter: LibraryFilter): number | null => (filter.changed === true ? clock.now() - CHANGE_LIMITS.recentDays * DAY_MS : null);
     const cutoff = (olderThanDays: number): number => {
       if (!Number.isFinite(olderThanDays) || olderThanDays < 0) throw invalid('olderThanDays must be zero or more');
       return clock.now() - olderThanDays * DAY_MS;
@@ -134,7 +138,7 @@ export class Commands {
         return { added: r.added, duplicates: duplicates + r.duplicates, rejected };
       },
       library: async ({ filter, page }) => {
-        const { history, rows, annotations } = await ledger.libraryRows(filter.area, libraryMatches(filter), false);
+        const { history, rows, annotations } = await ledger.libraryRows(filter.area, libraryMatches(filter), false, changedSince(filter));
         const places = rows.map(r => r.place);
         const reviewsByPlace = new Map(places.map(p => [p.key, p.reviewsFetched]));
         const { 'backup-jsonl': _backup, ...preview } = deps.exporter.count({ places, reviewsByPlace });
@@ -160,10 +164,12 @@ export class Commands {
         if (!filter || format === 'backup-jsonl') {
           return deps.exporter.run({
             format, now: clock.now(), ...columns,
-            source: { places: () => ledger.places(), reviews: () => ledger.reviews(), annotations: () => ledger.annotations() },
+            source: {
+              places: () => ledger.places(), reviews: () => ledger.reviews(), annotations: () => ledger.annotations(), changes: () => ledger.changes(),
+            },
           });
         }
-        const { rows, reviews, annotations } = await ledger.libraryRows(filter.area, libraryMatches(filter), format === 'reviews-csv' || format === 'reviews-jsonl');
+        const { rows, reviews, annotations } = await ledger.libraryRows(filter.area, libraryMatches(filter), format === 'reviews-csv' || format === 'reviews-jsonl', changedSince(filter));
         return deps.exporter.run({
           format, now: clock.now(), ...columns,
           source: {
@@ -175,13 +181,13 @@ export class Commands {
       },
       'review-insights': async ({ scope }) => {
         if (scope.tag === 'place') return reviewInsights(ledger.reviewsOf([scope.placeKey]));
-        const { rows } = await ledger.libraryRows(scope.filter.area, libraryMatches(scope.filter), false);
+        const { rows } = await ledger.libraryRows(scope.filter.area, libraryMatches(scope.filter), false, changedSince(scope.filter));
         return reviewInsights(ledger.reviewsOf(rows.filter(r => selection.includes(r.place)).map(r => r.place.key)));
       },
       'restore-backup': async (c) => {
         const content = readBackup(deps.backup, c.text);
         const annotations = content.annotations ?? [];
-        const missingRows = Math.max(0, content.declaredRows - content.places.length - content.reviews.length - annotations.length);
+        const missingRows = Math.max(0, content.declaredRows - content.places.length - content.reviews.length - annotations.length - (content.changes?.length ?? 0));
         const config = { kind: 'restore', fileName: c.fileName, declaredRows: content.declaredRows, missingRows } as const;
         const runId = await ledger.createRun(config, clock.now(), () => restoreBatches(content));
         void engine.tick();
@@ -196,6 +202,7 @@ export class Commands {
       cleanup: async (c) => ledger.cleanupPlaces(cutoff(c.olderThanDays), c.onlyWithEmail, c.keepAnnotated !== false),
       'cleanup-preview': async (c) => ledger.cleanupPreview(cutoff(c.olderThanDays), c.onlyWithEmail),
       annotations: async (c) => ({ annotations: await ledger.annotationsOf(c.placeKeys) }),
+      'place-changes': async (c) => ({ changes: await ledger.placeChanges(c.placeKey) }),
       annotate: async (c) => ({ updated: await ledger.annotate(c.placeKeys, c.edit, clock.now()) }),
       'auto-backup': (c) => ledger.setAutoBackup(c.every),
       'auto-backup-claim': async () => ({ token: await ledger.claimAutoBackup(crypto.randomUUID(), clock.now()) }),
@@ -252,6 +259,8 @@ export function restoreBatches(content: BackupContent): JobInput[] {
   const reviewsOf = new Map<string, ReviewDraft[]>();
   for (const r of content.reviews) reviewsOf.set(r.placeKey, [...(reviewsOf.get(r.placeKey) ?? []), r]);
   const annotationOf = new Map<string, Annotation>((content.annotations ?? []).map((a) => [a.placeKey, a]));
+  const changesOf = new Map<string, PlaceChange[]>();
+  for (const c of content.changes ?? []) changesOf.set(c.placeKey, [...(changesOf.get(c.placeKey) ?? []), c]);
   const batches: JobInput[] = [];
   for (let i = 0; i < content.places.length; i += RESTORE_BATCH) {
     const places = content.places.slice(i, i + RESTORE_BATCH);
@@ -260,17 +269,25 @@ export function restoreBatches(content: BackupContent): JobInput[] {
       const a = annotationOf.get(p.key);
       return a === undefined ? [] : [a];
     });
+    const changes = places.flatMap((p) => changesOf.get(p.key) ?? []);
     for (const p of places) {
       reviewsOf.delete(p.key);
       annotationOf.delete(p.key);
+      changesOf.delete(p.key);
     }
-    batches.push({ kind: 'restore-batch', places, reviews, ...(annotations.length > 0 ? { annotations } : {}) });
+    batches.push({
+      kind: 'restore-batch', places, reviews, ...(annotations.length > 0 ? { annotations } : {}), ...(changes.length > 0 ? { changes } : {}),
+    });
   }
   // Rows of places that are not in the backup can only attach to rows already in the ledger.
   const rest = [...reviewsOf.values()].flat();
   const restNotes = [...annotationOf.values()];
-  if (rest.length > 0 || restNotes.length > 0) {
-    batches.push({ kind: 'restore-batch', places: [], reviews: rest, ...(restNotes.length > 0 ? { annotations: restNotes } : {}) });
+  const restChanges = [...changesOf.values()].flat();
+  if (rest.length > 0 || restNotes.length > 0 || restChanges.length > 0) {
+    batches.push({
+      kind: 'restore-batch', places: [], reviews: rest,
+      ...(restNotes.length > 0 ? { annotations: restNotes } : {}), ...(restChanges.length > 0 ? { changes: restChanges } : {}),
+    });
   }
   return batches;
 }

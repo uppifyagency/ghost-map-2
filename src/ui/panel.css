@@ -697,3 +697,9 @@ input[aria-invalid="true"] { border-color: var(--danger) !important; }
 .lib-contacts { padding-bottom: var(--s2); margin-bottom: var(--s2); border-bottom: 1px solid var(--hairline); }
 .lib-contacts div { padding-top: var(--s2); }
 .lib-contacts p { font-size: 13px; }
+.lib-changes { padding-top: var(--s2); margin-top: var(--s2); border-top: 1px solid var(--hairline); }
+.lib-changes ol { list-style: none; margin: var(--s1) 0 0; padding: 0; }
+.lib-changes li { display: grid; gap: 2px; padding: 3px 0; font-size: 13px; overflow-wrap: anywhere; }
+.lib-changes small { color: var(--text-3); }
+.lib-changes del { color: var(--text-3); }
+.lib-changes ins { text-decoration: none; font-weight: 600; }

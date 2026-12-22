@@ -50,6 +50,6 @@ export type BackupSkipped = {
   readonly rows: number;
   /** The `type` of each unknown kind of row. */
   readonly kinds: readonly string[];
-  /** Unknown fields, as `<where>.<name>`: `header.`, `place.`, `review.`, `annotation.`, `line.`. */
+  /** Unknown fields, as `<where>.<name>`: `header.`, `place.`, `review.`, `annotation.`, `change.`, `line.`. */
   readonly fields: readonly string[];
 };

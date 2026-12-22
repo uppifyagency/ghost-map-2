@@ -19,6 +19,7 @@ import type {
   Settings,
 } from './model';
 import type { Annotation } from './annotations';
+import type { PlaceChange } from './changes';
 import type { FeatureId, PlaceKey } from './ids';
 
 export type StepNext =
@@ -37,6 +38,8 @@ export type Step = {
   readonly next: StepNext;
   /** Hand-written rows a restore brings. The later edit of each row wins. */
   readonly annotations?: readonly Annotation[];
+  /** History rows a restore brings. A row already saved, or of a place not saved, changes nothing. */
+  readonly changes?: readonly PlaceChange[];
 };
 
 export type StepContext = {

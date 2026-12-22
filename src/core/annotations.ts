@@ -77,6 +77,15 @@ export function mayClaim(row: AutoBackupRow, now: number): boolean {
  * What the archive holds, in a few numbers: rows of each kind and the latest change to a place or a
  * hand-written row. Every write that changes what a backup holds moves one of them.
  */
-export type ArchiveMark = { readonly places: number; readonly reviews: number; readonly annotations: number; readonly placeChange: number; readonly edit: number };
-export const markText = (m: ArchiveMark): string => `${m.places}/${m.reviews}/${m.annotations}/${m.placeChange}/${m.edit}`;
+export type ArchiveMark = {
+  readonly places: number;
+  readonly reviews: number;
+  readonly annotations: number;
+  readonly placeChange: number;
+  readonly edit: number;
+  /** History rows. A restore can add some without changing a place. */
+  readonly changes?: number;
+};
+export const markText = (m: ArchiveMark): string =>
+  `${m.places}/${m.reviews}/${m.annotations}/${m.placeChange}/${m.edit}${m.changes ? `/${m.changes}` : ''}`;
 export const isEmptyMark = (m: ArchiveMark): boolean => m.places === 0 && m.reviews === 0 && m.annotations === 0;

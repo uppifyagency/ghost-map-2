@@ -16,6 +16,7 @@
 - The panel refreshes several times faster on large libraries.
 - Businesses in the library have a contact status, a note and tags, on one or on several at once, with filters and new columns at the end of the places CSV.
 - Selecting businesses no longer moves the list, so quick ticks land on the business you aimed at.
+- **Changes** in the business details lists what later searches found different, with the date, and **Recently changed** filters those businesses. Name, rating, review count, phone and open state now follow the latest Maps answer.
 
 ## 0.2.0
 

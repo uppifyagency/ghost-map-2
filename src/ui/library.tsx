@@ -6,10 +6,11 @@ import { PlaceMap } from './place-map';
 import { formatFor, useFormat } from './format';
 import { errorText, useLanguage, type Message } from './i18n';
 import { ReviewInsightsPanel } from './review-insights';
+import { ChangedFilter, PlaceChanges } from './changes';
 import { Button, SheetShell, saveFile } from './widgets';
 
 const flags: readonly ('phone' | 'website' | 'reviews')[] = ['phone', 'website', 'reviews'];
-const defaults: LibraryFilter = { area: null, query: '', source: 'all', email: 'all', website: false, phone: false, reviews: false, contact: 'all', tag: '' };
+const defaults: LibraryFilter = { area: null, query: '', source: 'all', email: 'all', website: false, phone: false, reviews: false, contact: 'all', tag: '', changed: false };
 
 const kinds: Record<EmailContact['kind'], Message | 'PEC'> = {
   generic: 'Generic', likely_personal: 'Likely personal', pec: 'PEC', uncertain: 'Uncertain',
@@ -71,6 +72,7 @@ function Details({ row }: { readonly row: LibraryRow }) {
   ];
   return <div class="lib-details"><ContactEditor row={row} /><Contacts row={row} /><dl>{fields.map(([label, value]) => value
     ? <div key={label}><dt>{label}</dt><dd>{value}</dd></div> : null)}</dl>
+    <PlaceChanges placeKey={p.key} />
     {p.reviewsFetched > 0 && <ReviewInsightsPanel scope={{ tag: 'place', placeKey: p.key }} />}</div>;
 }
 
@@ -199,6 +201,7 @@ export function LibrarySheet({ formats, feedback }: {
         {flags.map(field =>
           <label key={field}><input type="checkbox" checked={filter[field]} onChange={e => reset({ [field]: e.currentTarget.checked })} />
             {field === 'phone' ? tr('Phone') : field === 'website' ? tr('Website') : tr('Downloaded reviews')}</label>)}
+        <ChangedFilter checked={filter.changed === true} onChange={changed => reset({ changed })} />
         <Button label={tr('Reset')} kind="link" onClick={() => reset(defaults)} />
       </div>
       <ContactFilters filter={filter} tags={data?.tags ?? []} onChange={reset} />
