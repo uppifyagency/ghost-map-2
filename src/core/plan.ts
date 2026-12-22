@@ -152,8 +152,8 @@ export function planner(config: RunConfig): Planner {
       }
       case 'reviews':
         return places.flatMap((p): JobInput[] =>
-          p.featureId !== null && (config.scope !== 'without-reviews' || p.reviewsFetched === 0)
-            ? [{ kind: 'reviews', placeKey: p.key, limit: config.perPlace, ...(config.scope === 'history' ? { history: true } : {}) }]
+          p.featureId !== null && (config.scope !== 'without-reviews' || p.reviewsFetched === 0 || p.reviewsGap === true)
+            ? [{ kind: 'reviews', placeKey: p.key, limit: config.perPlace, ...(config.scope === 'history' || p.reviewsGap === true ? { history: true } : {}) }]
             : [],
         );
       case 'enrich':
