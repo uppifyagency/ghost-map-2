@@ -15,6 +15,7 @@
 - **Save search** keeps an area or a Maps view for later. A search started during another one waits in a queue. **CSV columns** chooses what the places CSV contains.
 - The panel refreshes several times faster on large libraries.
 - Businesses in the library have a contact status, a note and tags, on one or on several at once, with filters and new columns at the end of the places CSV.
+- Selecting businesses no longer moves the list, so quick ticks land on the business you aimed at.
 
 ## 0.2.0
 

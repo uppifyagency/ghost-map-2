@@ -1,5 +1,8 @@
 /* Contact status, note and tags in the library. Built from the panel's own tokens. */
 .bulk-bar { display: grid; gap: var(--s2); padding: var(--s3); background: var(--surface); border-radius: var(--r-inner); }
+/* The sheet hangs from the bottom: with a short list it would grow upwards and move the rows when the bar opens. */
+.g-sheet:has(.library) { height: calc(100% - 24px); }
+.bulk-bar.on { position: sticky; bottom: 0; z-index: 2; border: 1px solid var(--hairline); box-shadow: var(--glass-shadow); }
 .pick-box { width: 18px; height: 18px; margin: 0 6px 0 0; vertical-align: middle; accent-color: var(--accent); }
 .row-marks { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
 .contact-status, .tag-chip, .row-note, .row-draft { font-size: var(--fs-caption); line-height: 1.4; padding: 0 6px; border-radius: 999px; overflow-wrap: anywhere; }

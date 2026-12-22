@@ -226,7 +226,6 @@ export function LibrarySheet({ formats, feedback }: {
             setMap(!map);
           }} />
         </div>
-        {data.total > 0 && <BulkBar picker={picker} data={data} />}
         {data.total === 0 ? <p role="status">{tr('No places match these filters.')}</p> : map ?
           <PlaceMap places={data.points} onSelect={key => {
             const point = data.points.find(pt => pt.key === key);
@@ -254,6 +253,7 @@ export function LibrarySheet({ formats, feedback }: {
             })}
           </table>
         </>}
+        {data.total > 0 && <BulkBar picker={picker} data={data} />}
       </>}
     </div>
   </SheetShell>;

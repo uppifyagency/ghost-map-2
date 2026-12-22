@@ -210,7 +210,7 @@ export function RowMarks({ row }: { readonly row: LibraryRow }) {
   );
 }
 
-/** The bar that changes every picked business at once. */
+/** The bar that changes every picked business at once. It sits after the list, so opening it moves no row under the pointer. */
 export function BulkBar({ picker, data }: { readonly picker: Picker; readonly data: LibraryPage }) {
   const p = usePanel();
   const language = useLanguage();
@@ -265,7 +265,7 @@ export function BulkBar({ picker, data }: { readonly picker: Picker; readonly da
       : `Tag “${t}” ${remove ? 'removed from' : 'added to'} ${formatFor(lang).plural(k, 'business', 'businesses')}.`);
   };
   return (
-    <section class="bulk-bar" aria-label={it ? 'Attività selezionate' : 'Selected businesses'}>
+    <section class={`bulk-bar${n > 0 ? ' on' : ''}`} aria-label={it ? 'Attività selezionate' : 'Selected businesses'}>
       <div class="lib-controls">
         <strong role="status">{n === 0 ? (it ? 'Nessuna attività selezionata' : 'No business selected') : it ? `Selezionate: ${count(n)}` : `${count(n)} selected`}</strong>
         {n < all && <Button label={it ? `Seleziona tutte in questo filtro (${count(all)})` : `Select all in this filter (${count(all)})`} kind="link" onClick={selectAll} />}
