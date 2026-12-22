@@ -219,6 +219,7 @@ const italian = {
   'Done': 'Fine',
   'Import': 'Importa',
   'Choose a Ghost Map backup (.jsonl). Restoring adds what is missing and never overwrites a value you already have.': 'Scegli un backup di Ghost Map (.jsonl). Il ripristino aggiunge i dati mancanti e conserva i valori esistenti.',
+  'A backup holds places and reviews, not the history of your searches: restored places do not appear under a past search.': 'Un backup contiene attività e recensioni, non la cronologia delle ricerche: le attività ripristinate non compaiono sotto una ricerca passata.',
   'Choose a backup': 'Scegli un backup',
   'Places CSV': 'Luoghi CSV',
   'Every field, opens in Excel': 'Tutti i campi, si apre in Excel',
@@ -321,6 +322,7 @@ const errors = new Map([
   ['The worker answered without a value.', 'Il processo in background ha restituito una risposta vuota.'],
   ['The worker reported an unknown error.', 'Errore sconosciuto del processo in background.'],
   ['The worker did not answer.', 'Il processo in background non ha risposto.'],
+  ['The connection to Ghost Map closed before the transfer finished. Try again.', 'La connessione con Ghost Map si è chiusa prima della fine del trasferimento. Riprova.'],
 ]);
 
 const patterns: readonly [RegExp, string][] = [
@@ -341,6 +343,7 @@ const patterns: readonly [RegExp, string][] = [
   [/^.*run is already paused$/, 'Un’attività dello stesso tipo è già in pausa.'],
   [/^no run .+$/, 'Attività non trovata.'],
   [/^cannot .* a .* run$/, 'Lo stato dell’attività è cambiato. Controlla il pannello e riprova.'],
+  [/^The answer is too large for one message .*$/, 'La risposta è troppo grande per un solo messaggio. Salva i file grandi dal pannello.'],
 ];
 
 export function errorText(message: string, language: UiLanguage): string {

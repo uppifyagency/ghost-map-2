@@ -1,6 +1,6 @@
 // The service worker: opens the core on the real IndexedDB, answers Envelopes,
 // tells connected ports about every commit, and keeps itself alive while a run runs.
-import { PORT_NAME, type Changed, type CommandError, type Reply } from './contract';
+import { PORT_NAME, TRANSFER_PORT_NAME, type Changed, type CommandError, type Reply } from './contract';
 import { openCore, restoreBatchHandler, type Core } from './core';
 import { siteEmailHandler } from './email/handler';
 import { backupReader, exporter } from './export';
@@ -8,6 +8,7 @@ import { createGeocoder, createMapsRuntime, mapsHandlers } from './maps';
 import { parseEnvelope, senderRefusal } from './shell/envelope';
 import { TICK_ALARM, createLifecycle } from './shell/lifecycle';
 import { createSiteTransport } from './shell/site';
+import { acceptTransfer, answer } from './shell/transfer';
 
 const DB_NAME = 'gm2';
 const GEOCODE_TIMEOUT_MS = 10_000;
@@ -82,11 +83,12 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, sendResponse: (reply
   }
   core()
     .then((c) => c.commands.handle(command))
-    .then(sendResponse, (e: unknown) => sendResponse(failure('internal', e instanceof Error ? e.message : String(e))));
+    .then(answer(sendResponse), (e: unknown) => answer(sendResponse)(failure('internal', e instanceof Error ? e.message : String(e))));
   return true;
 });
 
 chrome.runtime.onConnect.addListener((port) => {
+  if (port.name === TRANSFER_PORT_NAME) return acceptTransfer(port, chrome.runtime.id, () => core().then((c) => c.commands));
   if (port.name !== PORT_NAME) return;
   const sender = port.sender ?? {};
   if (senderRefusal(sender, { type: 'watch-state' }, chrome.runtime.id) !== null) {

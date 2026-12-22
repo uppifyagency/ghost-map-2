@@ -3,7 +3,8 @@ import { useLanguage, LanguageContext, translator, errorText } from './i18n';
 import { formatFor } from './format';
 import type { ComponentChildren } from 'preact';
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import type { Command, MapView, ReplyOf, Snapshot } from '../contract';
+import type { Command, CommandResult, ExportFormat, LibraryFilter, MapView, Reply, ReplyOf, Snapshot } from '../contract';
+import type { SavedExport } from './transfer';
 import { AreaFields, type AreaForm } from './area-form';
 import type { PanelClient } from './client';
 import { PanelContext, usePanel, type Notice, type Panel } from './context';
@@ -234,14 +235,20 @@ export function App({ client, clock, initial, lens }: AppProps) {
     if (el !== null && el.isConnected) el.focus();
   }, [ui.sheet]);
 
-  const send = async <C extends Command>(command: C, key?: string): Promise<ReplyOf<C>> => {
+  /** Marks `key` as working while `ask` runs, refreshes, and reports a refusal as a notice. */
+  const track = async <T,>(ask: () => Promise<Reply<T>>, key: string | undefined, refresh: boolean): Promise<Reply<T>> => {
     if (key !== undefined) setPending(key);
-    const reply = await client.send(command);
+    const reply = await ask();
     if (key !== undefined) setPending((k) => (k === key ? null : k));
-    if (command.type !== 'library') data.refresh();
+    if (refresh) data.refresh();
     if (!reply.ok) setNotice({ text: (lang) => lang === 'it' ? `Operazione non riuscita. ${errorText(reply.error.message, lang)}` : `Not done: ${reply.error.message}`, tone: 'error' });
     return reply;
   };
+  const send = <C extends Command>(command: C, key?: string): Promise<ReplyOf<C>> => track(() => client.send(command), key, command.type !== 'library');
+  const exportFile = (format: ExportFormat, filter: LibraryFilter | undefined, key: string): Promise<Reply<SavedExport>> =>
+    track(() => client.exportFile(format, filter), key, true);
+  const restoreFile = (fileName: string, file: Blob, key: string): Promise<Reply<CommandResult['restore-backup']>> =>
+    track(() => client.restoreFile(fileName, file), key, true);
 
   const open = (sheet: Sheet): void => {
     if (ui.sheet === null && document.activeElement instanceof HTMLElement) opener.current = document.activeElement;
@@ -307,7 +314,7 @@ export function App({ client, clock, initial, lens }: AppProps) {
   const sheetOpen = ui.sheet !== null;
   const dockPose: DockPose = { away: sheetOpen, compact: scroll.down && scroll.under && !scroll.atEnd, calm: scroll.atEnd };
   const panel: Panel | null =
-    snapshot === null ? null : { snapshot, now, send, act, pending, open, close, notify: setNotice, lens };
+    snapshot === null ? null : { snapshot, now, send, exportFile, restoreFile, act, pending, open, close, notify: setNotice, lens };
 
   const runs = snapshot === null ? [] : nowRuns(snapshot, now);
   const hero = ui.view === 'home' && snapshot !== null ? heroRun(runs) : null;

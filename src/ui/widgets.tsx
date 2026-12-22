@@ -155,9 +155,9 @@ export function SheetShell(props: {
   );
 }
 
-/** Saves export text as a file, the way a download link would. */
-export function saveFile(file: { readonly fileName: string; readonly mime: string; readonly text: string }): void {
-  const url = URL.createObjectURL(new Blob([file.text], { type: file.mime }));
+/** Saves an export as a file, the way a download link would. */
+export function saveFile(file: { readonly fileName: string; readonly blob: Blob }): void {
+  const url = URL.createObjectURL(file.blob);
   const a = document.createElement('a');
   a.href = url;
   a.download = file.fileName;

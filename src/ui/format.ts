@@ -171,3 +171,11 @@ const variants = { en: makeFormat('en'), it: makeFormat('it') };
 export const formatFor = (language: UiLanguage) => variants[language];
 export const { tr, it, areaLabel, count, percent, plural, bytes, duration, eta, age, ago, jobLabel, activeLabel, placesFoundLine, OUTCOME_TEXT, KIND_NAME, JOB_UNIT, YIELD_UNIT } = variants.en;
 export const useFormat = () => formatFor(useLanguage());
+
+/** The backup's header declares more rows than the file held whole. */
+export function missingText(lang: UiLanguage, missingRows: number, declaredRows: number): string {
+  const { count } = formatFor(lang);
+  return lang === 'it'
+    ? `File incompleto: mancano ${count(missingRows)} righe su ${count(declaredRows)} dichiarate. Le altre sono ripristinate.`
+    : `Incomplete file: ${count(missingRows)} of the ${count(declaredRows)} rows it declares are missing or damaged. The others are restored.`;
+}

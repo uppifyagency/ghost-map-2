@@ -1,5 +1,6 @@
 // Every sheet. One at a time, the action bar hidden underneath, focus kept inside.
 import { LibrarySheet } from './library';
+import { missingText } from './format';
 import { useLanguage, errorText, translator } from './i18n';
 import { formatFor } from './format';
 import type { CommandResult, UiLanguage } from '../contract';
@@ -376,7 +377,7 @@ function ReviewsSheet({ drafts }: { readonly drafts: Drafts }) {
 
 // ---- Files in -------------------------------------------------------------------------
 
-function useFilePick(accept: string, onText: (name: string, text: string, size: number) => void) {
+function useFilePick(accept: string, onFile: (file: File) => void) {
   const input = useRef<HTMLInputElement>(null);
   const el = (
     <input
@@ -387,7 +388,7 @@ function useFilePick(accept: string, onText: (name: string, text: string, size: 
       onChange={(e) => {
         const file = e.currentTarget.files?.[0];
         if (file === undefined) return;
-        void file.text().then((text) => onText(file.name, text, file.size));
+        onFile(file);
         e.currentTarget.value = '';
       }}
     />
@@ -401,10 +402,10 @@ function ImportSheet({ initial }: { readonly initial: { readonly name: string; r
   const p = usePanel();
   const [file, setFile] = useState<{ name: string; preview: ImportPreview } | null>(initial === null ? null : { name: initial.name, preview: parseWebsites(initial.text) });
   const [result, setResult] = useState<CommandResult['import-websites'] | null>(null);
-  const picker = useFilePick(IMPORT_ACCEPT, (name, text) => {
+  const picker = useFilePick(IMPORT_ACCEPT, (picked) => void picked.text().then((text) => {
     setResult(null);
-    setFile({ name, preview: parseWebsites(text) });
-  });
+    setFile({ name: picked.name, preview: parseWebsites(text) });
+  }));
   const hosts = file?.preview.hosts ?? [];
   return (
     <SheetShell titleId="sheet-import-title" title={tr('Import websites')} icon="upload" onClose={p.close}>
@@ -462,12 +463,13 @@ function RestoreSheet() {
   const language = useLanguage();
   const { tr, bytes } = formatFor(language);
   const p = usePanel();
-  const [file, setFile] = useState<{ name: string; text: string; size: number } | null>(null);
-  const picker = useFilePick('.jsonl,.json', (name, text, size) => setFile({ name, text, size }));
+  const [file, setFile] = useState<File | null>(null);
+  const picker = useFilePick('.jsonl,.json', setFile);
   return (
     <SheetShell titleId="sheet-restore-title" title={tr('Restore a backup')} icon="database" onClose={p.close}>
       {picker.el}
       <p>{tr('Choose a Ghost Map backup (.jsonl). Restoring adds what is missing and never overwrites a value you already have.')}</p>
+      <p>{tr('A backup holds places and reviews, not the history of your searches: restored places do not appear under a past search.')}</p>
       <div class="file-row">
         <Button label={file === null ? tr('Choose a backup') : tr('Choose another file')} icon="file" onClick={picker.pick} />
         {file === null ? null : (
@@ -486,13 +488,11 @@ function RestoreSheet() {
           busy={p.pending === 'restore'}
           onClick={() => {
             if (file === null) return;
-            void p.send({ type: 'restore-backup', fileName: file.name, text: file.text }, 'restore').then((r) => {
+            void p.restoreFile(file.name, file, 'restore').then((r) => {
               if (!r.ok) return;
               const name = file.name;
-              p.notify({ text: (lang) => {
-                const rows = formatFor(lang).plural(r.value.declaredRows, 'row');
-                return lang === 'it' ? `Ripristino di ${rows} da ${name}.` : `Restoring ${rows} from ${name}.`;
-              }, tone: 'ok' });
+              const { declaredRows, missingRows } = r.value;
+              p.notify({ text: (lang) => missingRows > 0 ? missingText(lang, missingRows, declaredRows) : restoringText(lang, declaredRows, name), tone: missingRows > 0 ? 'error' : 'ok' });
               p.close();
             });
           }}
@@ -500,6 +500,11 @@ function RestoreSheet() {
       </Actions>
     </SheetShell>
   );
+}
+
+function restoringText(lang: UiLanguage, declaredRows: number, name: string): string {
+  const rows = formatFor(lang).plural(declaredRows, 'row');
+  return lang === 'it' ? `Ripristino di ${rows} da ${name}.` : `Restoring ${rows} from ${name}.`;
 }
 
 // ---- Files out ------------------------------------------------------------------------
@@ -545,7 +550,7 @@ function ExportSheet() {
   const t = p.snapshot.totals;
   const [results, setResults] = useState<Partial<Record<ExportFormat, RowResult>>>({});
   const save = (format: ExportFormat): void => {
-    void p.send({ type: 'export', format }, `export-${format}`).then((r) => {
+    void p.exportFile(format, undefined, `export-${format}`).then((r) => {
       if (r.ok) {
         saveFile(r.value);
         setResults((x) => ({ ...x, [format]: { ok: true, text: exportFeedback(r.value) } }));
@@ -751,7 +756,7 @@ function DeleteSheet() {
           kind="link"
           busy={p.pending === 'backup-first'}
           onClick={() =>
-            void p.send({ type: 'export', format: 'backup-jsonl' }, 'backup-first').then((r) => {
+            void p.exportFile('backup-jsonl', undefined, 'backup-first').then((r) => {
               if (r.ok) {
                 saveFile(r.value);
                 p.notify({ text: exportFeedback(r.value), tone: 'ok' });

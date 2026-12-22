@@ -87,7 +87,8 @@ export type CommandResult = {
   geocode: { center: LatLon; label: string };
   'import-websites': { added: number; duplicates: number; rejected: number };
   export: ExportFile;
-  'restore-backup': { runId: RunId; declaredRows: number };
+  /** `missingRows`: rows the header declares that the file did not hold whole. */
+  'restore-backup': { runId: RunId; declaredRows: number; missingRows: number };
   'save-settings': { settings: Settings };
   cleanup: { removed: number };
   'delete-all': { epoch: Epoch };
@@ -207,3 +208,37 @@ export type WatchState = { readonly type: 'watch'; readonly epoch: Epoch; readon
 export type Envelope = { readonly gm2: 1; readonly command: Command };
 /** Every context may `chrome.runtime.connect({ name: PORT_NAME })` and is then sent `Changed` after each commit. */
 export const PORT_NAME = 'gm2';
+
+// ---- Files of any size ---------------------------------------------------------------
+
+/**
+ * An export or a backup moves between the panel and the worker on a port of this name, in
+ * pieces: one Chrome message stops at 64 MiB. One transfer per port. Nothing is stored on the
+ * way, so a worker that dies mid-transfer leaves nothing behind and the panel sees the port close.
+ */
+export const TRANSFER_PORT_NAME = 'gm2-transfer';
+
+/**
+ * Characters per piece, far under Chrome's limit even at six bytes a character once escaped.
+ * Small enough that each piece is short-lived garbage: with 4 MiB pieces the panel's heap peaked
+ * about 240 MB above its start while restoring a 111 MB backup, with 64 KiB pieces about 20 MB.
+ */
+export const TRANSFER_PIECE_CHARS = 64 * 1024;
+
+/** The panel opens with `export`, or with `restore` then every piece of the file and `end`. */
+export type TransferUp =
+  | { readonly type: 'export'; readonly format: ExportFormat; readonly filter?: LibraryFilter }
+  | { readonly type: 'restore'; readonly fileName: string }
+  | { readonly type: 'piece'; readonly text: string }
+  | { readonly type: 'end' };
+
+/** An export file without its text, which travels in pieces before it. */
+export type ExportMeta = Omit<ExportFile, 'text'>;
+
+/** The worker answers an export with its pieces then `exported`, a restore with `restored`. */
+export type TransferDown =
+  | { readonly type: 'piece'; readonly text: string }
+  /** A restore piece arrived: the panel reads the next one only then, so it never holds more than one. */
+  | { readonly type: 'ack' }
+  | { readonly type: 'exported'; readonly reply: Reply<ExportMeta> }
+  | { readonly type: 'restored'; readonly reply: Reply<CommandResult['restore-backup']> };

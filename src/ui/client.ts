@@ -1,5 +1,6 @@
 // The panel's only door to the worker. The demo swaps this for a fake that answers from fixtures.
-import { PORT_NAME, type Command, type CommandError, type Envelope, type Epoch, type ReplyOf } from '../contract';
+import { PORT_NAME, TRANSFER_PORT_NAME, type Command, type CommandError, type CommandResult, type Envelope, type Epoch, type ExportFormat, type LibraryFilter, type Reply, type ReplyOf } from '../contract';
+import { receiveExport, sendBackup, type SavedExport } from './transfer';
 
 export type Connection = 'connecting' | 'live' | 'reconnecting';
 
@@ -9,6 +10,10 @@ export type ClientEvent =
 
 export interface PanelClient {
   send<C extends Command>(command: C): Promise<ReplyOf<C>>;
+  /** An export of any size, as a file ready to save. */
+  exportFile(format: ExportFormat, filter?: LibraryFilter): Promise<Reply<SavedExport>>;
+  /** Restores a backup file of any size. */
+  restoreFile(fileName: string, file: Blob): Promise<Reply<CommandResult['restore-backup']>>;
   /** Change notices and connection changes. Returns the unsubscribe function. */
   subscribe(listener: (event: ClientEvent) => void): () => void;
 }
@@ -74,6 +79,8 @@ export function chromeClient(): PanelClient {
         return failure('internal', err instanceof Error ? err.message : 'The worker did not answer.');
       }
     },
+    exportFile: (format, filter) => receiveExport(() => chrome.runtime.connect({ name: TRANSFER_PORT_NAME }), format, filter),
+    restoreFile: (fileName, file) => sendBackup(() => chrome.runtime.connect({ name: TRANSFER_PORT_NAME }), fileName, file),
     subscribe(listener) {
       listeners.add(listener);
       if (!started) {

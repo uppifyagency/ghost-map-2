@@ -184,7 +184,7 @@ export function SettingsPage({ draft, onChange }: { readonly draft: SettingsDraf
             disabled={empty}
             busy={p.pending === 'backup'}
             onClick={() =>
-              void p.send({ type: 'export', format: 'backup-jsonl' }, 'backup').then((r) => {
+              void p.exportFile('backup-jsonl', undefined, 'backup').then((r) => {
                 if (!r.ok) return;
                 saveFile(r.value);
                 p.notify({ text: exportFeedback(r.value), tone: 'ok' });

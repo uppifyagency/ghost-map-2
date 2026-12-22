@@ -8,6 +8,7 @@
 - An area search that meets a missing connection continues by itself when the network returns. The pause Google asks for survives a restart, and the panel says what a search is waiting for.
 - A review download stopped half way is completed by the next normal run, without duplicates.
 - An email run always ends, even when a website never answers. Slow request rates no longer lose addresses, and stopping a retry leaves its websites available for the next one.
+- Exports, backups and restores have no 64 MB limit any more. An incomplete backup file says how many rows are missing, and a restore never replaces a newer website check.
 
 ## 0.2.0
 

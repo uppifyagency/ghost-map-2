@@ -1,6 +1,6 @@
 // The home page: what is running now, what to do next, the library and the activity log.
 import { useLanguage } from './i18n';
-import { formatFor } from './format';
+import { formatFor, missingText } from './format';
 import type { UiLanguage } from '../contract';
 import { Fragment, type ComponentChildren } from 'preact';
 import { useLayoutEffect, useState } from 'preact/hooks';
@@ -295,6 +295,11 @@ export function RunCard({ rv, hero }: { readonly rv: RunView; readonly hero: boo
       {(rv.outcomes.parse_error ?? 0) > 0 ? (
         <Callout tone="warn" icon="alert" title={it ? `Struttura cambiata: ${plural(rv.outcomes.parse_error ?? 0, 'page')}` : `${plural(rv.outcomes.parse_error ?? 0, 'page')} changed shape`}>
           <p>{tr('Google answered with a page Ghost Map cannot read. Retrying will not help until the extension is updated.')}</p>
+        </Callout>
+      ) : null}
+      {rv.run.config.kind === 'restore' && (rv.run.config.missingRows ?? 0) > 0 ? (
+        <Callout tone="warn" icon="alert" title={it ? 'File incompleto' : 'Incomplete file'}>
+          <p>{missingText(language, rv.run.config.missingRows ?? 0, rv.run.config.declaredRows)}</p>
         </Callout>
       ) : null}
       {rv.run.config.kind === 'area' ? <AreaBody rv={rv} truth={truth} hero={hero} /> : <JobBody rv={rv} truth={truth} />}
