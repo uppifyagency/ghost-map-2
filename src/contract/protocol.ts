@@ -3,6 +3,7 @@
 // The panel holds no state of its own beyond unsaved form drafts. It sends a
 // Command, and it redraws from a Snapshot every time the worker says "changed".
 import type { Epoch, PlaceKey, RunId } from './ids';
+import type { InsightScope, ReviewInsights } from './insights';
 import type { LibraryFilter, LibraryPage } from './library';
 import type { Activity, Bounds, JobKind, LatLon, Outcome, PlacePatch, Run, RunConfig, Settings } from './model';
 
@@ -28,6 +29,8 @@ export type Command =
   | { readonly type: 'geocode'; readonly query: string }
   | { readonly type: 'import-websites'; readonly fileName: string; readonly hosts: readonly string[] }
   | { readonly type: 'export'; readonly format: ExportFormat; readonly filter?: LibraryFilter }
+  /** Reads the saved reviews of a business or of the filtered library. Only when the user asks: it reads every review. */
+  | { readonly type: 'review-insights'; readonly scope: InsightScope }
   | { readonly type: 'restore-backup'; readonly fileName: string; readonly text: string }
   | { readonly type: 'save-settings'; readonly settings: Settings }
   | { readonly type: 'cleanup'; readonly olderThanDays: number; readonly onlyWithEmail: boolean }
@@ -87,6 +90,7 @@ export type CommandResult = {
   geocode: { center: LatLon; label: string };
   'import-websites': { added: number; duplicates: number; rejected: number };
   export: ExportFile;
+  'review-insights': ReviewInsights;
   /** `missingRows`: rows the header declares that the file did not hold whole. */
   'restore-backup': { runId: RunId; declaredRows: number; missingRows: number };
   'save-settings': { settings: Settings };

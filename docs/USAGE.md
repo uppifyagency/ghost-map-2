@@ -57,6 +57,10 @@ Use **New → Download reviews** for businesses with a Maps feature identifier. 
 
 With the newest 10 saved and no newer posts, a history limit of 50 can add up to 40 older reviews if available. Known reviews are kept, so edits may be missed. **Settings → Reviews → Save reviewer names** is off by default. Turning it off leaves previous records and free text intact.
 
+A download stopped half way is completed by the next normal run.
+
+To read what customers say, open **Library → Browse library** and click **Analyze reviews** for the filtered set, or open one business and click it there. The analysis shows ratings, owner replies, the trend over time and the most common words in low and high reviews. It is computed on this computer from reviews already downloaded, and each section states how many reviews it is based on. Words are read only in Italian and English reviews.
+
 ## Export and recover data
 
 - **Places CSV** and **Sites with no email** add international prefixes for recognized national phone formats in Italy, Germany, Spain and the US using the business country. Ambiguous numbers and missing country codes get no inferred prefix. Import untrusted columns as text.

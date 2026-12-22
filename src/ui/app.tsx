@@ -244,7 +244,7 @@ export function App({ client, clock, initial, lens }: AppProps) {
     if (!reply.ok) setNotice({ text: (lang) => lang === 'it' ? `Operazione non riuscita. ${errorText(reply.error.message, lang)}` : `Not done: ${reply.error.message}`, tone: 'error' });
     return reply;
   };
-  const send = <C extends Command>(command: C, key?: string): Promise<ReplyOf<C>> => track(() => client.send(command), key, command.type !== 'library');
+  const send = <C extends Command>(command: C, key?: string): Promise<ReplyOf<C>> => track(() => client.send(command), key, command.type !== 'library' && command.type !== 'review-insights');
   const exportFile = (format: ExportFormat, filter: LibraryFilter | undefined, key: string): Promise<Reply<SavedExport>> =>
     track(() => client.exportFile(format, filter), key, true);
   const restoreFile = (fileName: string, file: Blob, key: string): Promise<Reply<CommandResult['restore-backup']>> =>
