@@ -1,5 +1,6 @@
 // The durable ledger. Every mutation is a named function that runs in ONE IndexedDB
 // transaction. Nothing outside this file writes to the database.
+import { outsideShape } from '../export/selection';
 import { sameSite, siteDomain } from './site-identity';
 import {
   DEFAULT_MAPS_LOCALE,
@@ -139,7 +140,8 @@ function withoutSite(patch: PlacePatch): PlacePatch {
 
 /**
  * Default fill-only merge. A patch fills null fields and never overwrites a known value.
- * Exceptions: `emailStatus` replaces, `emails` and `pec` are unioned, `stamp` is set only if absent.
+ * Exceptions: `emailStatus` replaces, `emails` and `pec` are unioned, `stamp` is set if absent and
+ * replaced only by one whose area contains the place when the current one does not.
  */
 export function mergePlace(existing: Place | null, patch: PlacePatch, epoch: Epoch, now: number, refresh = false): MergeResult {
   const fields: PlaceFields = existing === null ? emptyFields() : pickFields(existing);
@@ -189,8 +191,11 @@ export function mergePlace(existing: Place | null, patch: PlacePatch, epoch: Epo
     if (contacts.size) emailContacts = [...contacts.values()];
   }
 
-  const stamp = existing?.stamp ?? patch.stamp ?? null;
-  if (existing !== null && existing.stamp === null && stamp !== null) changed = true;
+  const kept = existing?.stamp ?? null;
+  const offered = patch.stamp ?? null;
+  const contains = (s: SearchStamp): boolean => outsideShape(s.shape, fields.latitude, fields.longitude) === false;
+  const stamp = kept === null || (offered !== null && !contains(kept) && contains(offered)) ? offered : kept;
+  if (existing !== null && stamp !== kept) changed = true;
   const emailStatus = patch.emailStatus ?? (switched ? 'none' : existing?.emailStatus) ?? 'none';
   const emailCheckedAt = patch.emailStatus !== undefined ? (patch.emailCheckedAt ?? now) : switched ? null : (existing?.emailCheckedAt ?? patch.emailCheckedAt ?? null);
   if (patch.emailStatus !== undefined) changed = true;
@@ -950,7 +955,7 @@ function newJob(id: JobId, run: RunId, e: Epoch, input: JobInput, now: number): 
   };
 }
 
-/** Where an area run searched, for every place a cell of it finds. The merge sets it only when absent. */
+/** Where an area run searched, for every place a cell of it finds. The merge keeps the stamp that contains the place. */
 function areaStamp(run: Run, kind: JobKind): SearchStamp | null {
   if (kind !== 'cell' || run.config.kind !== 'area') return null;
   return { runId: run.id, shape: run.config.shape };

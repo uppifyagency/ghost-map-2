@@ -44,18 +44,22 @@ export function distanceFromCenterKm(place: Place): number | null {
 
 /** True outside the area of the search that found the place, false inside, null when it cannot be judged. */
 export function outsideArea(place: Place): boolean | null {
-  const w = whereFound(place);
-  if (w === null) return null;
-  switch (w.shape.kind) {
+  return place.stamp === null ? null : outsideShape(place.stamp.shape, place.latitude, place.longitude);
+}
+
+/** True when the point lies outside `shape`, false inside, null when it cannot be judged. */
+export function outsideShape(shape: AreaShape, lat: number | null, lon: number | null): boolean | null {
+  if (!isLat(lat) || !isLon(lon)) return null;
+  switch (shape.kind) {
     case 'circle': {
-      const { center, radiusKm } = w.shape;
+      const { center, radiusKm } = shape;
       if (!isPoint(center) || !Number.isFinite(radiusKm)) return null;
-      return haversineKm(center.lat, center.lon, w.at.lat, w.at.lon) > radiusKm;
+      return haversineKm(center.lat, center.lon, lat, lon) > radiusKm;
     }
     case 'rect': {
-      const { south, west, north, east } = w.shape.bounds;
+      const { south, west, north, east } = shape.bounds;
       if (![south, west, north, east].every(Number.isFinite)) return null;
-      return w.at.lat < south || w.at.lat > north || w.at.lon < west || w.at.lon > east;
+      return lat < south || lat > north || lon < west || lon > east;
     }
   }
 }
