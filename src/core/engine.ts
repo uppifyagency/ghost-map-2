@@ -98,8 +98,22 @@ function follow(step: Step, attempt: number, now: number): Decision {
  */
 const wallsPauseRun = (job: JobRow): boolean => POOL[job.input.kind] === 'maps';
 
+/**
+ * On Maps an open circuit is Google's pace, and waiting for it costs nothing. A business host
+ * whose circuit keeps opening is most likely dead, so there each wait spends an attempt.
+ */
+const SITE_HELD: Rule = { tag: 'retry', maxAttempts: 3 };
+
+function ruleFor(job: JobRow, outcome: Outcome): Rule {
+  const rule = POLICY[outcome];
+  if (wallsPauseRun(job)) return rule;
+  if (rule.tag === 'pause') return FOLLOW;
+  if (rule.tag === 'wait') return SITE_HELD;
+  return rule;
+}
+
 export function decide(job: JobRow, step: Step, now: number, random: () => number): Decision {
-  const rule = POLICY[step.outcome].tag === 'pause' && !wallsPauseRun(job) ? FOLLOW : POLICY[step.outcome];
+  const rule = ruleFor(job, step.outcome);
   const attempt = job.attempt + 1;
   switch (rule.tag) {
     case 'follow':
@@ -264,21 +278,42 @@ export class Engine {
     const controller = new AbortController();
     const flight: Flight = { job, controller };
     this.flights.set(job.id, flight);
+    // The step deadline does not count the wait for a host's pace, as the request deadlines do not.
+    let deadlineAt = this.deps.clock.now() + STEP_DEADLINE_MS[job.input.kind];
+    let cancelDeadline: () => void = () => undefined;
+    let onDeadline: () => void = () => undefined;
+    const arm = (): void => {
+      cancelDeadline();
+      cancelDeadline = this.deps.scheduler.later(deadlineAt - this.deps.clock.now(), () => {
+        controller.abort(new DOMException('step deadline', 'TimeoutError'));
+        onDeadline();
+      });
+    };
+    const gate = this.deps.gate;
     const ctx: StepContext = {
-      gate: this.deps.gate,
+      gate: {
+        site: (req) =>
+          gate.site({
+            ...req,
+            onPace: (waitMs) => {
+              deadlineAt += waitMs;
+              arm();
+              req.onPace?.(waitMs);
+            },
+          }),
+        search: (query, signal) => gate.search(query, signal),
+        place: (target, signal) => gate.place(target, signal),
+        reviews: (query, signal) => gate.reviews(query, signal),
+      },
       signal: controller.signal,
       settings: this.settings,
       now: () => this.deps.clock.now(),
       place: (key) => this.deps.ledger.place(key),
     };
-    let onDeadline: () => void = () => undefined;
     const deadline = new Promise<'deadline'>((resolve) => {
       onDeadline = () => resolve('deadline');
     });
-    const cancelDeadline = this.deps.scheduler.later(STEP_DEADLINE_MS[job.input.kind], () => {
-      controller.abort(new DOMException('step deadline', 'TimeoutError'));
-      onDeadline();
-    });
+    arm();
 
     void (async () => {
       const answer = await Promise.race([

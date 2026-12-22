@@ -44,6 +44,9 @@ type Circuit =
   | { readonly tag: 'open'; readonly until: number; readonly cooldown: number }
   | { readonly tag: 'half-open'; readonly probeAt: number | null; readonly cooldown: number };
 
+/** A request deadline that the pace wait moves, and who is told about the wait. */
+type Paced = { deadlineAt: number; readonly onPace: (waitMs: number) => void };
+
 type HostState = { circuit: Circuit; generation: number; nextSlot: number };
 
 /** What a caller holds while its request is out: the generation it started in, and whether it is the probe. */
@@ -67,7 +70,7 @@ export class CoreGate implements Gate {
     return { host, state: h.circuit.tag, generation: h.generation };
   }
 
-  site(req: { readonly url: string; readonly signal: AbortSignal; readonly deadlineAt: number }): Promise<GateResult<SitePage>> {
+  site(req: Parameters<Gate['site']>[0]): Promise<GateResult<SitePage>> {
     let host: string;
     try {
       host = new URL(req.url).hostname;
@@ -75,8 +78,9 @@ export class CoreGate implements Gate {
       return Promise.resolve(refuse('parse_error', `bad url ${req.url}`));
     }
     const gap = () => Math.ceil(60_000 / Math.max(1, this.deps.settings().email.requestsPerMinute));
-    return this.pass(host, req.signal, req.deadlineAt, gap, () => {
-      const timeoutMs = Math.max(1, Math.min(this.deps.settings().email.timeoutMs, req.deadlineAt - this.deps.now()));
+    const paced = { deadlineAt: req.deadlineAt, onPace: (waitMs: number) => req.onPace?.(waitMs) };
+    return this.pass(host, req.signal, paced, gap, () => {
+      const timeoutMs = Math.max(1, Math.min(this.deps.settings().email.timeoutMs, paced.deadlineAt - this.deps.now()));
       return this.deps.site.fetch({ url: req.url, signal: req.signal, timeoutMs });
     });
   }
@@ -95,21 +99,28 @@ export class CoreGate implements Gate {
 
   private readonly mapsGap = (): number => this.deps.settings().maps.minGapMs;
 
+  /** With a deadline, the wait for the pace moves it: the time we hold a request back is ours, not the request's. */
   private async pass<T>(
     host: string,
     signal: AbortSignal,
-    deadlineAt: number | null,
+    deadline: Paced | null,
     gap: () => number,
     send: () => Promise<GateResult<T>>,
   ): Promise<GateResult<T>> {
-    const first = this.check(host, signal, deadlineAt);
+    const first = this.check(host, signal, deadline?.deadlineAt ?? null);
     if (first !== null) return first;
     const h = this.host(host);
     const now = this.deps.now();
     const slot = Math.max(now, h.nextSlot);
     h.nextSlot = slot + gap();
-    if (slot > now) await this.deps.sleep(slot - now, signal);
-    const again = this.check(host, signal, deadlineAt);
+    if (slot > now) {
+      if (deadline !== null) {
+        deadline.deadlineAt += slot - now;
+        deadline.onPace(slot - now);
+      }
+      await this.deps.sleep(slot - now, signal);
+    }
+    const again = this.check(host, signal, deadline?.deadlineAt ?? null);
     if (again !== null) return again;
     const ticket = this.admit(host);
     if (ticket === null) return this.openRefusal(host);

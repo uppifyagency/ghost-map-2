@@ -47,7 +47,7 @@ const italian = {
   'Only the panel. Maps has its own language below.': 'Solo per il pannello. Puoi scegliere la lingua di Maps più sotto.',
   'Email search': 'Ricerca email',
   'Requests per minute': 'Richieste al minuto',
-  'Across all sites. 2 to 60.': 'In totale su tutti i siti. Da 2 a 60.',
+  'For each site. 2 to 60.': 'Per ogni sito. Da 2 a 60.',
   'Sites at once': 'Siti in parallelo',
   '1 to 5.': 'Da 1 a 5.',
   'Give up on a page after': 'Attesa massima per pagina',

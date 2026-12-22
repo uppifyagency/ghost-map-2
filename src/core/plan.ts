@@ -111,10 +111,11 @@ export function areaCells(c: Extract<RunConfig, { kind: 'area' }>): JobInput[] {
   return grid.flatMap((center, i) => keywords.map((keyword): JobInput => ({ kind: 'cell', keyword, center, zoom: CELL_ZOOM, cell: String(i) })));
 }
 
+/** The last visit that ended. A job of a stopped run that never ran says nothing about the site. */
 const latestSiteJob = (jobs: readonly JobRow[]): Map<PlaceKey, JobRow> => {
   const latest = new Map<PlaceKey, JobRow>();
   for (const j of jobs) {
-    if (j.input.kind !== 'site-email') continue;
+    if (j.input.kind !== 'site-email' || (j.state.tag !== 'done' && j.state.tag !== 'failed')) continue;
     const prev = latest.get(j.input.placeKey);
     if (prev === undefined || j.updatedAt >= prev.updatedAt) latest.set(j.input.placeKey, j);
   }

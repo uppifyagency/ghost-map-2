@@ -11,7 +11,7 @@ import { robotsSitemaps } from './robots';
 import { parseSitemap, pickChildSitemaps } from './sitemap';
 import { hostWithoutWww, parseSiteUrl, type SiteUrl } from './url';
 
-/** One business may use the network for this long, robots.txt and sitemap included. */
+/** One business may use the network for this long, robots.txt and sitemap included, not counting the wait for its pace. */
 export const BUSINESS_BUDGET_MS = 45_000;
 /** One request may take this long, inside the business budget. */
 export const REQUEST_CAP_MS = 8_000;
@@ -76,13 +76,32 @@ function troubleOfPage(page: SitePage): Trouble | null {
   }
 }
 
+/**
+ * When the business budget ends. Time the gate holds requests back for the host's pace is ours,
+ * not the site's, so it moves the end. Waits that overlap (home and sitemap) count once.
+ */
+function budget(ctx: StepContext) {
+  let end = ctx.now() + BUSINESS_BUDGET_MS;
+  let heldUntil = 0;
+  return {
+    end: (): number => end,
+    hold: (waitMs: number): void => {
+      const now = ctx.now();
+      end += Math.max(0, now + waitMs - Math.max(now, heldUntil));
+      heldUntil = Math.max(heldUntil, now + waitMs);
+    },
+  };
+}
+
+type Budget = ReturnType<typeof budget>;
+
 /** The one door to the gate: no request once the signal aborted or the business budget is spent. */
-function requester(ctx: StepContext, deadline: number) {
+function requester(ctx: StepContext, budget: Budget) {
   return async (url: string, signal: AbortSignal): Promise<Answer> => {
     if (signal.aborted) return { tag: 'aborted' };
     const now = ctx.now();
-    if (now >= deadline) return { tag: 'out-of-time' };
-    const res = await ctx.gate.site({ url, signal, deadlineAt: Math.min(deadline, now + REQUEST_CAP_MS) });
+    if (now >= budget.end()) return { tag: 'out-of-time' };
+    const res = await ctx.gate.site({ url, signal, deadlineAt: Math.min(budget.end(), now + REQUEST_CAP_MS), onPace: budget.hold });
     if (ctx.signal.aborted) return { tag: 'aborted' };
     if (!res.ok) return { tag: 'trouble', trouble: troubleOfRefusal(res) };
     const trouble = troubleOfPage(res.value);
@@ -185,7 +204,7 @@ function finish(job: Job<'site-email'>, title: string, subject: string, site: Si
 }
 
 async function visit(job: Job<'site-email'>, ctx: StepContext): Promise<Step> {
-  const deadline = ctx.now() + BUSINESS_BUDGET_MS;
+  const time = budget(ctx);
   const website = job.input.website;
   const title = (await ctx.place(job.input.placeKey))?.title ?? website;
   const site = parseSiteUrl(website);
@@ -194,7 +213,7 @@ async function visit(job: Job<'site-email'>, ctx: StepContext): Promise<Step> {
     return finish(job, title, website, null, NO_FACTS, { tag: 'cut', trouble });
   }
   const done = (facts: SiteFacts, end: End): Step => finish(job, title, site.domain, site, facts, end);
-  const request = requester(ctx, deadline);
+  const request = requester(ctx, time);
   const outOfTime: End = { tag: 'cut', trouble: { outcome: 'deadline', kind: 'broken', retryAfterMs: null } };
 
   // robots.txt first, read only for its Sitemap lines: a missing or unreachable one declares none.
@@ -250,7 +269,7 @@ async function visit(job: Job<'site-email'>, ctx: StepContext): Promise<Step> {
     }
     if (answer.tag === 'trouble') {
       // A page cut by the business budget means the visit ran out of time, even if it was the last one.
-      if (ctx.now() >= deadline) {
+      if (ctx.now() >= time.end()) {
         end = outOfTime;
         break;
       }

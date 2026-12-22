@@ -95,7 +95,16 @@ export type ReviewsQuery = {
  * host. It classifies the answer before returning it.
  */
 export interface Gate {
-  site(req: { readonly url: string; readonly signal: AbortSignal; readonly deadlineAt: number }): Promise<GateResult<SitePage>>;
+  /**
+   * `deadlineAt` does not count the wait for the host's pace: the gate moves it by that wait,
+   * and tells `onPace` how long the wait is before it starts.
+   */
+  site(req: {
+    readonly url: string;
+    readonly signal: AbortSignal;
+    readonly deadlineAt: number;
+    readonly onPace?: (waitMs: number) => void;
+  }): Promise<GateResult<SitePage>>;
   search(query: SearchQuery, signal: AbortSignal): Promise<GateResult<SearchPage>>;
   place(target: { readonly placeKey: PlaceKey; readonly hint: Place; readonly locale: MapsLocale }, signal: AbortSignal): Promise<GateResult<PlacePatch>>;
   reviews(query: ReviewsQuery, signal: AbortSignal): Promise<GateResult<ReviewsPage>>;
