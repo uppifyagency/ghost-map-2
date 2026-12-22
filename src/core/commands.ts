@@ -21,6 +21,7 @@ import { libraryMatches, selection } from '../export/selection';
 import type { Clock, Engine } from './engine';
 import { LedgerRefusal, type Ledger } from './ledger';
 import { planner, validateConfig } from './plan';
+import { reviewInsights } from './review-insights';
 import { buildSnapshot, type StorageEstimate } from './snapshot';
 
 export type Geocoder = (query: string) => Promise<{ center: LatLon; label: string } | null>;
@@ -147,6 +148,11 @@ export class Commands {
             async *reviews() { yield* reviews; },
           },
         });
+      },
+      'review-insights': async ({ scope }) => {
+        if (scope.tag === 'place') return reviewInsights(ledger.reviewsOf([scope.placeKey]));
+        const { rows } = await ledger.libraryRows(scope.filter.area, libraryMatches(scope.filter), false);
+        return reviewInsights(ledger.reviewsOf(rows.filter(r => selection.includes(r.place)).map(r => r.place.key)));
       },
       'restore-backup': async (c) => {
         const content = readBackup(deps.backup, c.text);

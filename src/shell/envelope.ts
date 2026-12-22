@@ -3,8 +3,10 @@
 // sees an unchecked message.
 import {
   epoch,
+  parsePlaceKey,
   runId,
   type Command,
+  type InsightScope,
   type Envelope,
   type Epoch,
   type ExportFormat,
@@ -68,6 +70,12 @@ const libraryFilter = object({
   area: nullable(id), query: str, source: oneOf('all', 'maps', 'import'),
   email: oneOf('all', 'with', 'without'), phone: bool, website: bool, reviews: bool,
 });
+const insightScope: Parser<InsightScope> = (v) => {
+  if (!isRecord(v)) return fail('expected a scope');
+  if (v['tag'] === 'library') return { tag: 'library', filter: libraryFilter(v['filter']) };
+  const placeKey = v['tag'] === 'place' ? parsePlaceKey(v['placeKey']) : null;
+  return placeKey === null ? fail('expected a place key or a library filter') : { tag: 'place', placeKey };
+};
 const parseSettings: Parser<Settings> = (v) =>
   settingsFields(isRecord(v) && !Object.hasOwn(v, 'uiLanguage') ? { ...v, uiLanguage: 'en' } : v);
 
@@ -97,6 +105,7 @@ const COMMANDS: { readonly [T in Command['type']]: (v: Record<string, unknown>) 
     type: 'export', format: oneOf(...FORMATS)(v['format']),
     ...(v['filter'] === undefined ? {} : { filter: libraryFilter(v['filter']) }),
   }),
+  'review-insights': (v) => ({ type: 'review-insights', scope: insightScope(v['scope']) }),
   'restore-backup': (v) => ({ type: 'restore-backup', fileName: str(v['fileName']), text: str(v['text']) }),
   'save-settings': (v) => ({ type: 'save-settings', settings: parseSettings(v['settings']) }),
   cleanup: (v) => ({ type: 'cleanup', olderThanDays: num(v['olderThanDays']), onlyWithEmail: bool(v['onlyWithEmail']) }),

@@ -4,6 +4,7 @@ import { usePanel } from './context';
 import { PlaceMap } from './place-map';
 import { formatFor, useFormat } from './format';
 import { errorText, useLanguage, type Message } from './i18n';
+import { ReviewInsightsPanel } from './review-insights';
 import { Button, SheetShell, saveFile } from './widgets';
 
 const flags: readonly ('phone' | 'website' | 'reviews')[] = ['phone', 'website', 'reviews'];
@@ -68,7 +69,8 @@ function Details({ row }: { readonly row: LibraryRow }) {
     [tr('First seen'), date(p.firstSeenAt)], [tr('Observed in search'), observedAt === null ? null : date(observedAt)], [tr('Updated'), date(p.updatedAt)],
   ];
   return <div class="lib-details"><Contacts row={row} /><dl>{fields.map(([label, value]) => value
-    ? <div key={label}><dt>{label}</dt><dd>{value}</dd></div> : null)}</dl></div>;
+    ? <div key={label}><dt>{label}</dt><dd>{value}</dd></div> : null)}</dl>
+    {p.reviewsFetched > 0 && <ReviewInsightsPanel scope={{ tag: 'place', placeKey: p.key }} />}</div>;
 }
 
 export function LibrarySheet({ formats, feedback }: {
@@ -213,6 +215,7 @@ export function LibrarySheet({ formats, feedback }: {
           </div>
           <small>{tr('All matching pages. Full backup is available in Export.')}</small>
         </div>
+        {data.preview['reviews-csv'] > 0 && <ReviewInsightsPanel key={JSON.stringify(filter)} scope={{ tag: 'library', filter }} />}
         <div class="lib-controls">
           <strong>{map ? tr('Map · all matches') : tr('Saved places')}</strong>
           <Button label={map ? tr('Show table') : tr('Show map')} kind="tinted" onClick={() => {

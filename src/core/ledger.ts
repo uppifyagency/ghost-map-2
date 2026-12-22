@@ -64,6 +64,8 @@ type StoredSettings = Omit<Settings, 'maps' | 'uiLanguage'> & Partial<Pick<Setti
 };
 type SettingsRow = { readonly k: 'settings'; readonly value: StoredSettings };
 
+/** Places whose reviews one read transaction holds: at most 500 reviews each. */
+const REVIEW_READ_PLACES = 20;
 const STORES = ['meta', 'runs', 'jobs', 'places', 'reviews', 'activity', 'settings', 'observations'] as const;
 type StoreName = (typeof STORES)[number];
 
@@ -557,6 +559,18 @@ export class Ledger {
 
   async *reviews(): AsyncIterable<Review> {
     yield* this.chunks<Review>('reviews');
+  }
+
+  /** Reviews of these places, a few places per transaction, so no read holds them all at once. */
+  async *reviewsOf(keys: readonly PlaceKey[]): AsyncIterable<Review> {
+    for (let i = 0; i < keys.length; i += REVIEW_READ_PLACES) {
+      const slice = keys.slice(i, i + REVIEW_READ_PLACES);
+      const groups = await this.run(['reviews'], 'readonly', (tx) => {
+        const index = tx.store('reviews').index('byPlace');
+        return Promise.all(slice.map((key) => req<Review[]>(index.getAll(key))));
+      });
+      for (const group of groups) yield* group;
+    }
   }
 
   private async *chunks<T>(store: 'places' | 'reviews'): AsyncIterable<T> {
