@@ -2,6 +2,10 @@
 
 [Italiano](../README.md) · [User guide](USAGE.md) · [Development](DEVELOPMENT.md) · [Privacy](PRIVACY.md) · [Informativa italiana](PRIVACY.it.md)
 
+## Unreleased
+
+- The area filter keeps a business that a second search or an import touched later. Rows without coordinates are handled the same way in every export.
+
 ## 0.2.0
 
 [ZIP](https://github.com/uppifyagency/ghost-map-2/releases/download/v0.2.0/ghost-map-2-v0.2.0.zip) · [SHA-256](https://github.com/uppifyagency/ghost-map-2/releases/download/v0.2.0/ghost-map-2-v0.2.0.zip.sha256) · [MP4 demo](https://github.com/uppifyagency/ghost-map-2/releases/download/v0.2.0/demo.mp4)
