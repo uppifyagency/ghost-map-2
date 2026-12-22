@@ -1,6 +1,6 @@
 import { sameSite } from './site-identity';
 // What a new run has to do: validation of its config and the jobs it starts with.
-import type { AreaShape, Bounds, JobInput, LatLon, Place, PlaceKey, RunConfig } from '../contract';
+import type { AreaShape, Bounds, JobInput, LatLon, Outcome, Place, PlaceKey, RunConfig } from '../contract';
 import { areaGrid, CELL_ZOOM, COVERING_SPACING_KM, rectGrid, rectSizeKm } from './geo';
 import type { JobRow, PlanInput, Planner } from './ledger';
 
@@ -141,12 +141,32 @@ export function emailStates(places: readonly Place[], jobs: readonly JobRow[]): 
   return out;
 }
 
+/** Outcomes that end a visit for good, and that the site may have fixed since: a removed page, a plain refusal. */
+const RECHECK_OUTCOMES: ReadonlySet<Outcome> = new Set<Outcome>(['not_found', 'forbidden']);
+
+/** Sites an email run with scope `recheck` asks again: no email on the last complete visit, or a 404 or 403 that ended it. */
+export function recheckable(places: readonly Place[], jobs: readonly JobRow[]): Set<PlaceKey> {
+  const latest = latestSiteJob(jobs);
+  const out = new Set<PlaceKey>();
+  for (const p of places) {
+    if (p.website === null || p.emailStatus === 'found') continue;
+    const last = latest.get(p.key);
+    const job = last?.input.kind === 'site-email' && sameSite(p.website, last.input.website) ? last : undefined;
+    if (p.emailStatus === 'no_email' || (job?.state.tag === 'failed' && RECHECK_OUTCOMES.has(job.state.outcome))) out.add(p.key);
+  }
+  return out;
+}
+
 export function planner(config: RunConfig): Planner {
   return ({ places, jobs }: PlanInput): readonly JobInput[] => {
     switch (config.kind) {
       case 'area':
         return areaCells(config);
       case 'email': {
+        if (config.scope === 'recheck') {
+          const again = recheckable(places, jobs);
+          return places.flatMap((p): JobInput[] => (p.website !== null && again.has(p.key) ? [{ kind: 'site-email', placeKey: p.key, website: p.website }] : []));
+        }
         const want: EmailState = config.scope === 'pending' ? 'unchecked' : 'failed-retryable';
         const states = emailStates(places, jobs);
         return places.flatMap((p): JobInput[] =>

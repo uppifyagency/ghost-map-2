@@ -1,5 +1,5 @@
 // The home page: what is running now, what to do next, the library and the activity log.
-import { useLanguage } from './i18n';
+import { useLanguage, type Message } from './i18n';
 import { formatFor, missingText } from './format';
 import type { UiLanguage } from '../contract';
 import { Fragment, type ComponentChildren } from 'preact';
@@ -212,7 +212,7 @@ function JobBody({ rv, truth }: { readonly rv: RunView; readonly truth: Truth })
       {c.kind === 'manual' ? <p class="meta">{tr('Scroll a search in Google Maps. Every place you see is saved here.')}</p> : null}
       {c.kind === 'email' && live ? (
         <p class="meta">
-          {c.scope === 'retry-failed' ? tr('Sites that gave no email before') : tr('Sites not checked yet')} · {settings.email.concurrency} {it ? 'in parallelo' : 'at once'} ·{' '}
+          {tr(EMAIL_SCOPE_TEXT[c.scope])} · {settings.email.concurrency} {it ? 'in parallelo' : 'at once'} ·{' '}
           {settings.email.requestsPerMinute} {it ? 'richieste al minuto' : 'requests a minute'}
         </p>
       ) : null}
@@ -226,6 +226,12 @@ function JobBody({ rv, truth }: { readonly rv: RunView; readonly truth: Truth })
     </>
   );
 }
+
+const EMAIL_SCOPE_TEXT = {
+  pending: 'Sites not checked yet',
+  'retry-failed': 'Sites that gave no email before',
+  recheck: 'Sites that gave nothing, asked again',
+} as const satisfies Readonly<Record<Extract<RunConfig, { kind: 'email' }>['scope'], Message>>;
 
 function EmailFailures({ failed, retryable }: { readonly failed: number; readonly retryable: number }) {
   const language = useLanguage();

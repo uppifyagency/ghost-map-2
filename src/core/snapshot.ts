@@ -20,7 +20,7 @@ import type {
 } from '../contract';
 import { MAPS_HOST, type Cooldown } from './gate';
 import { jobHost, jobSubject, type JobRow, type Ledger, type SnapshotRows } from './ledger';
-import { effectiveSpacing, emailStates } from './plan';
+import { effectiveSpacing, emailStates, recheckable } from './plan';
 import { areaCoverage, areaGrid } from './geo';
 
 export type StorageEstimate = () => Promise<{ usedBytes: number; quotaBytes: number }>;
@@ -89,6 +89,7 @@ function totals(rows: SnapshotRows, counter: Counter, states: ReadonlyMap<string
     emailPending: count('unchecked'),
     emailFailed: count('failed') + count('failed-retryable'),
     emailRetryable: count('failed-retryable'),
+    emailRecheckable: recheckable(rows.places, rows.jobs).size,
     reviews: rows.reviewCount,
     placesWithReviews: rows.reviewsByPlace.size,
     exportablePlaces: exportRows['places-csv'],

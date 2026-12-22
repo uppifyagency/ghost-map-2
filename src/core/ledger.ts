@@ -934,15 +934,21 @@ export class Ledger {
     return this.mutate(['places'], async (tx, meta) => {
       let added = 0;
       let duplicates = 0;
+      let corrected = 0;
       for (const p of patches) {
-        if ((await req(tx.store('places').count(p.key))) > 0) {
+        const known = await req<Place | undefined>(tx.store('places').get(p.key));
+        if (known !== undefined) {
           duplicates++;
+          if (visitsWwwNow(known, p)) {
+            await req(tx.store('places').put({ ...known, website: p.website, updatedAt: now }));
+            corrected++;
+          }
           continue;
         }
         await req(tx.store('places').add(mergePlace(null, p, meta.epoch, now).place));
         added++;
       }
-      return { value: { added, duplicates }, changed: added > 0 };
+      return { value: { added, duplicates }, changed: added + corrected > 0 };
     });
   }
 
@@ -985,6 +991,12 @@ async function emptyFinishedRestores(tx: Tx): Promise<void> {
       await req(tx.store('jobs').put({ ...job, input: { kind: 'restore-batch', places: [], reviews: [] } }));
     }
   }
+}
+
+/** The list now says `www.` for a site that gave no email without it: some sites answer only there. */
+function visitsWwwNow(known: Place, patch: PlacePatch): patch is PlacePatch & { readonly website: string } {
+  if (known.source !== 'import' || known.emailStatus === 'found' || known.website === null || !patch.website) return false;
+  return new URL(patch.website).hostname === `www.${new URL(known.website).hostname}`;
 }
 
 const initialMeta = (): MetaRow => ({ k: 'meta', epoch: toEpoch(0), life: 0, seq: 0 });

@@ -168,6 +168,8 @@ export type Totals = {
   readonly emailPending: number;
   readonly emailFailed: number;
   readonly emailRetryable: number;
+  /** Sites that gave no email, or answered 404 or 403: what an email run with scope `recheck` would ask. Absent in older snapshots. */
+  readonly emailRecheckable?: number;
   readonly reviews: number;
   readonly placesWithReviews: number;
   /** What the exports would contain right now, after the strict area filter. Rows of places-csv. */

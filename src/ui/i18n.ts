@@ -88,6 +88,8 @@ const italian = {
   'Scroll a search in Google Maps. Every place you see is saved here.': 'Scorri i risultati in Google Maps. Ogni luogo che vedi viene salvato qui.',
   'Sites that gave no email before': 'Siti senza email alla ricerca precedente',
   'Sites not checked yet': 'Siti da controllare',
+  'Sites that gave nothing, asked again': 'Siti senza risultati, richiesti di nuovo',
+  'Ask again': 'Richiedi di nuovo',
   'all businesses': 'tutte le attività',
   'only businesses without reviews': 'solo attività senza recensioni',
   'None can be retried.': 'Nessun sito da riprovare.',
