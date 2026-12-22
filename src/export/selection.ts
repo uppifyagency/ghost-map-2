@@ -1,5 +1,6 @@
-import type { LibraryFilter } from '../contract/library';
 // The one rule for what leaves the extension.
+import type { Annotation } from '../contract/annotations';
+import type { LibraryFilter } from '../contract/library';
 import type { AreaShape, LatLon, Place } from '../contract/model';
 import type { Selection } from '../contract/ports';
 import { finalize, isBlacklistedDomain, isUsableAddress, rankEmails, splitRaw } from './emails';
@@ -94,10 +95,23 @@ export const selection: ExportSelection = {
   },
 };
 
+/** Whether what the user wrote about a business passes the status and tag filters. */
+function annotationMatches(filter: LibraryFilter): (a: Annotation | undefined) => boolean {
+  const contact = filter.contact ?? 'all';
+  const tag = (filter.tag ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+  return (a) => {
+    const status = a?.status ?? null;
+    if (contact === 'none' ? status !== null : contact !== 'all' && status !== contact) return false;
+    return tag === '' || (a?.tags ?? []).some((t) => t.toLowerCase() === tag);
+  };
+}
+
 /** Narrow the archive before applying the common export rules. */
-export function libraryMatches(filter: LibraryFilter): (place: Place) => boolean {
+export function libraryMatches(filter: LibraryFilter): (place: Place, annotation?: Annotation) => boolean {
   const tokens = filter.query.toLowerCase().trim().split(/\s+/).filter(Boolean);
-  return (p) => {
+  const annotated = annotationMatches(filter);
+  return (p, annotation) => {
+    if (!annotated(annotation)) return false;
     if (filter.source !== 'all' && p.source !== filter.source) return false;
     if ((filter.phone && !p.phone) || (filter.website && !p.website) || (filter.reviews && !p.reviewsFetched)) return false;
     if (filter.email !== 'all' && (selection.emailsOf(p).length > 0) !== (filter.email === 'with')) return false;

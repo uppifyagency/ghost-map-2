@@ -1,10 +1,13 @@
 // The places CSV: the 58 columns of Ghost Map Pro's FIELDS table (lib/fields.js), same
 // headers, order and cell encoding, then the columns Ghost Map 2 adds.
+import type { Annotation } from '../contract/annotations';
+import type { PlaceKey } from '../contract/ids';
 import type { Place, PlaceFields } from '../contract/model';
 import { escapeCsv, excelText, isoOrEmpty, phoneCell } from './cells';
 import { distanceFromCenterKm, outsideArea, selection } from './selection';
 
-type Column = { readonly header: string; readonly cell: (p: Place) => string };
+/** `a`: what the user wrote about the business, when there is something. */
+type Column = { readonly header: string; readonly cell: (p: Place, a: Annotation | undefined) => string };
 
 const text = (v: string | null): string => escapeCsv(v || '');
 const coordinate = (n: number | null): string => (n !== null && Number.isFinite(n) ? n.toFixed(7) : '');
@@ -130,12 +133,21 @@ export const NEW_COLUMNS: readonly Column[] = [
   { header: 'Reviews Fetched', cell: (p) => String(p.reviewsFetched) },
   { header: 'CID', cell: (p) => excelText(cidOf(p)) },
   { header: 'Feature ID', cell: (p) => text(p.featureId) },
+  { header: 'Contact Status', cell: (_p, a) => text(a?.status ?? null) },
+  { header: 'Note', cell: (_p, a) => text(a?.note ?? null) },
+  { header: 'Tags', cell: (_p, a) => escapeCsv((a?.tags ?? []).join(' | ')) },
 ];
 
 export const COLUMNS: readonly Column[] = [...LEGACY_COLUMNS, ...NEW_COLUMNS];
 
-export const placesCsvRows = (included: readonly Place[], columns: readonly Column[] = COLUMNS): string[][] =>
-  included.map((p) => columns.map((c) => c.cell(p)));
+export type AnnotationOf = (key: PlaceKey) => Annotation | undefined;
+const nothingWritten: AnnotationOf = () => undefined;
+
+export const placesCsvRows = (included: readonly Place[], columns: readonly Column[] = COLUMNS, annotationOf: AnnotationOf = nothingWritten): string[][] =>
+  included.map((p) => {
+    const a = annotationOf(p.key);
+    return columns.map((c) => c.cell(p, a));
+  });
 
 /** Every header, in the default order. */
 export const COLUMN_HEADERS: readonly string[] = COLUMNS.map((c) => c.header);

@@ -18,6 +18,13 @@ export function cleanTags(tags: readonly string[]): string[] {
   return out;
 }
 
+/** Every tag of these rows, once whatever the case (the first spelling met), sorted. */
+export function tagsInUse(rows: Iterable<Annotation>): string[] {
+  const byKey = new Map<string, string>();
+  for (const a of rows) for (const t of a.tags) if (!byKey.has(tagKey(t))) byKey.set(tagKey(t), t);
+  return [...byKey.values()].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+}
+
 /**
  * The row after an edit, or null when the edit changes nothing. The edit time is never earlier
  * than the row's own, so a local edit always beats the copy it replaces.
