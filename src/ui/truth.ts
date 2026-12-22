@@ -12,6 +12,8 @@ const isBlocked = (o: string): o is Blocked => (BLOCKED_OUTCOMES as readonly str
 export type Truth =
   | { readonly tag: 'needs-you'; readonly cause: Blocked }
   | { readonly tag: 'no-network' }
+  /** Running, but holding back: the network is down, or Google limits requests. It goes on by itself. */
+  | { readonly tag: 'waiting'; readonly cause: 'network' | 'google'; readonly until: number }
   | { readonly tag: 'working' }
   | { readonly tag: 'paused' }
   /** `retryable` leaves out pages that changed shape: searching them again gives the same answer. */
@@ -34,6 +36,7 @@ function makeTruth(language: UiLanguage) {
   const TRUTH_LOOK: Readonly<Record<Truth['tag'], { readonly label: string; readonly tone: Tone; readonly rank: number }>> = {
     'needs-you': { label: tr('Needs you'), tone: 'warn', rank: 0 },
     'no-network': { label: tr('No network'), tone: 'warn', rank: 1 },
+    waiting: { label: tr('Waiting'), tone: 'warn', rank: 1 },
     working: { label: tr('Working'), tone: 'live', rank: 2 },
     paused: { label: tr('Paused'), tone: 'neutral', rank: 3 },
     incomplete: { label: tr('Finished, incomplete'), tone: 'warn', rank: 4 },
@@ -56,8 +59,11 @@ function makeTruth(language: UiLanguage) {
           : { tag: 'finished' };
       case 'stopped':
         return { tag: 'stopped' };
-      case 'running':
-        return { tag: 'working' };
+      case 'running': {
+        const held = rv.held ?? null;
+        if (held === null) return { tag: 'working' };
+        return { tag: 'waiting', cause: held.outcome === 'network' || held.outcome === 'deadline' ? 'network' : 'google', until: held.until };
+      }
       case 'paused': {
         const why = rv.attention[0];
         if (why !== undefined && isBlocked(why)) return { tag: 'needs-you', cause: why };
@@ -145,6 +151,7 @@ function makeTruth(language: UiLanguage) {
         case 'no-network':
           return { label: named(tr('Resume'), top), icon: 'play', tint: true, action: { kind: 'command', command: { type: 'resume-run', runId: id } } };
         case 'working':
+        case 'waiting':
           return { label: named(tr('Pause'), top), icon: 'pause', tint: false, action: { kind: 'command', command: { type: 'pause-run', runId: id } } };
         case 'incomplete':
           if (truth.retryable === 0) break;

@@ -2,7 +2,7 @@
 import { DEFAULT_SETTINGS, type BackupReader, type Exporter, type HandlerTable, type MapViewReading, type MapsTransport, type SiteTransport } from '../contract';
 import { Commands, type Geocoder } from './commands';
 import { Engine, type Clock, type Scheduler } from './engine';
-import { CoreGate } from './gate';
+import { CoreGate, MAPS_HOST } from './gate';
 import { Ledger, type Listener } from './ledger';
 import type { StorageEstimate } from './snapshot';
 
@@ -60,7 +60,10 @@ export async function openCore(deps: CoreDeps): Promise<Core> {
     now: () => deps.clock.now(),
     sleep: sleeper(deps.scheduler),
     settings: () => engine?.currentSettings() ?? DEFAULT_SETTINGS,
+    remember: (host, cooldown) => ledger.saveCooldown(host, cooldown),
   });
+  const kept = await ledger.cooldown(MAPS_HOST);
+  if (kept !== null) gate.restore(MAPS_HOST, kept);
   const started = new Engine({ ledger, handlers: deps.handlers, gate, clock: deps.clock, scheduler: deps.scheduler, ...(deps.random ? { random: deps.random } : {}) });
   engine = started;
   const commands = new Commands({

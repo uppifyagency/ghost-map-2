@@ -25,6 +25,9 @@ export const PROBE_TTL_MS = 90_000;
 
 const FAILURES: ReadonlySet<Outcome> = new Set<Outcome>(['network', 'deadline', 'rate_limited', 'captcha', 'consent']);
 
+/** An open circuit kept in the ledger, so a new worker life still waits it out. */
+export type Cooldown = { readonly until: number; readonly cooldown: number; readonly outcome: Outcome };
+
 export type GateDeps = {
   readonly maps: MapsTransport;
   readonly site: SiteTransport;
@@ -32,6 +35,8 @@ export type GateDeps = {
   /** Resolves after `ms`, or as soon as `signal` aborts. */
   readonly sleep: (ms: number, signal: AbortSignal) => Promise<void>;
   readonly settings: () => Settings;
+  /** Keeps the Maps circuit when it opens, forgets it when it closes. Awaited before the answer is returned. */
+  readonly remember?: (host: string, cooldown: Cooldown | null) => Promise<void>;
 };
 
 type Circuit =
@@ -50,6 +55,11 @@ export class CoreGate implements Gate {
   private readonly hosts = new Map<string, HostState>();
 
   constructor(private readonly deps: GateDeps) {}
+
+  /** A circuit a previous worker life opened. Its cooldown runs from the time it was opened, not from now. */
+  restore(host: string, kept: Cooldown): void {
+    this.move(this.host(host), { tag: 'open', until: kept.until, cooldown: kept.cooldown });
+  }
 
   circuit(host: string): CircuitView {
     const h = this.host(host);
@@ -111,7 +121,11 @@ export class CoreGate implements Gate {
     }
     // An aborted request says nothing about the host: Stop must not trip a circuit.
     if (signal.aborted) this.abandon(ticket);
-    else this.report(ticket, result.ok ? 'ok' : result.outcome, result.ok ? null : result.retryAfterMs);
+    else {
+      const was = this.circuit(host).state;
+      this.report(ticket, result.ok ? 'ok' : result.outcome, result.ok ? null : result.retryAfterMs);
+      if (host === MAPS_HOST) await this.keep(host, was, result.ok ? 'ok' : result.outcome);
+    }
     return result;
   }
 
@@ -166,6 +180,17 @@ export class CoreGate implements Gate {
         else this.move(h, { tag: 'closed', failures: 0 });
         return;
     }
+  }
+
+  /** Writes the Maps circuit to the ledger when it opens, and removes it when a probe closes it. */
+  private async keep(host: string, was: Circuit['tag'], outcome: Outcome | 'ok'): Promise<void> {
+    const c = this.host(host).circuit;
+    const write =
+      c.tag === 'open' && was !== 'open' && outcome !== 'ok' ? { until: c.until, cooldown: c.cooldown, outcome }
+      : c.tag === 'closed' && was === 'half-open' ? null
+      : undefined;
+    if (write === undefined || this.deps.remember === undefined) return;
+    await this.deps.remember(host, write).catch(() => undefined);
   }
 
   private abandon(t: Ticket): void {

@@ -1,6 +1,7 @@
 // The durable ledger. Every mutation is a named function that runs in ONE IndexedDB
 // transaction. Nothing outside this file writes to the database.
 import { outsideShape } from '../export/selection';
+import type { Cooldown } from './gate';
 import { sameSite, siteDomain } from './site-identity';
 import {
   DEFAULT_MAPS_LOCALE,
@@ -310,6 +311,8 @@ export type SnapshotRows = {
   readonly reviewCount: number;
   readonly activity: readonly Activity[];
   readonly settings: Settings;
+  /** The open circuit of Google, kept across worker lives, or null. */
+  readonly mapsCooldown: Cooldown | null;
 };
 
 const CREATING_KINDS: ReadonlySet<JobKind> = new Set<JobKind>(['cell', 'restore-batch']);
@@ -570,7 +573,8 @@ export class Ledger {
         return activity.length < activityLimit;
       });
       const reviewCount = [...reviewsByPlace.values()].reduce((a, b) => a + b, 0);
-      return { meta, runs, jobs, places, reviewsByPlace, reviewCount, activity, settings };
+      const mapsCooldown = await readCooldown(tx, MAPS_HOST);
+      return { meta, runs, jobs, places, reviewsByPlace, reviewCount, activity, settings, mapsCooldown };
     });
   }
 
@@ -633,6 +637,21 @@ export class Ledger {
         if (job.state.tag === 'leased' && job.state.life < next) await req(tx.store('jobs').put(toPending(job, now)));
       }
       return { value: { life: next, epoch: meta.epoch }, changed: true, life: next };
+    });
+  }
+
+  /** The open circuit of a host that an earlier worker life kept. */
+  cooldown(host: string): Promise<Cooldown | null> {
+    return this.run(['meta'], 'readonly', (tx) => readCooldown(tx, host));
+  }
+
+  /** Keeps or forgets the open circuit of a host. The panel is told, so it can say what the run waits for. */
+  saveCooldown(host: string, cooldown: Cooldown | null): Promise<void> {
+    return this.mutate(['meta'], async (tx) => {
+      const store = tx.store('meta');
+      if (cooldown === null) await req(store.delete(cooldownKey(host)));
+      else await req(store.put({ k: cooldownKey(host), ...cooldown }));
+      return { value: undefined, changed: true };
     });
   }
 
@@ -926,6 +945,13 @@ function readMeta(tx: Tx): Promise<MetaRow | undefined> {
 
 async function mustMeta(tx: Tx): Promise<MetaRow> {
   return (await readMeta(tx)) ?? initialMeta();
+}
+
+const cooldownKey = (host: string): string => `cooldown:${host}`;
+
+async function readCooldown(tx: Tx, host: string): Promise<Cooldown | null> {
+  const row = await req<(Cooldown & { readonly k: string }) | undefined>(tx.store('meta').get(cooldownKey(host)));
+  return row === undefined ? null : { until: row.until, cooldown: row.cooldown, outcome: row.outcome };
 }
 
 async function readSettings(tx: Tx): Promise<Settings> {

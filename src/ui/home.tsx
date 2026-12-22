@@ -49,7 +49,7 @@ function subtitle(language: UiLanguage, rv: RunView, truth: Truth, now: number):
   const { it, ago, eta } = formatFor(language);
   const { progressLine } = truthFor(language);
   const progress = progressLine(rv);
-  if (truth.tag === 'working') return [progress, eta(rv.etaMs)].filter((x) => x !== null);
+  if (truth.tag === 'working' || truth.tag === 'waiting') return [progress, eta(rv.etaMs)].filter((x) => x !== null);
   if (rv.run.endedAt !== null) return [`${it ? 'Fine:' : 'Ended'} ${ago(rv.run.endedAt, now)}`];
   return [progress ?? `${it ? 'Inizio:' : 'Started'} ${ago(rv.run.createdAt, now)}`];
 }
@@ -68,7 +68,7 @@ function Callout({ tone, icon, title, children }: { readonly tone: 'warn' | 'inf
 
 function RunState({ rv, truth }: { readonly rv: RunView; readonly truth: Truth }) {
   const language = useLanguage();
-  const { tr, it, plural, ago, JOB_UNIT } = formatFor(language);
+  const { tr, it, plural, ago, duration, JOB_UNIT } = formatFor(language);
   const { BLOCKED_TEXT, mainTally } = truthFor(language);
   const p = usePanel();
   const m = mainTally(rv);
@@ -99,6 +99,19 @@ function RunState({ rv, truth }: { readonly rv: RunView; readonly truth: Truth }
           <p>{tr('The run stopped because requests could not reach the internet. Check the connection, then press Resume.')}</p>
         </Callout>
       );
+    case 'waiting': {
+      const left = truth.until - p.now;
+      const when = left > 0 ? (it ? `tra ${duration(left)}` : `in ${duration(left)}`) : it ? 'adesso' : 'now';
+      return truth.cause === 'network' ? (
+        <Callout tone="warn" icon="wifi" title={tr('No network')}>
+          <p>{it ? `Le richieste non raggiungono internet. La ricerca riparte da sola quando la connessione torna: prossimo tentativo ${when}.` : `Requests cannot reach the internet. The search goes on by itself when the connection is back: next try ${when}.`}</p>
+        </Callout>
+      ) : (
+        <Callout tone="warn" icon="shield" title={tr('Google is limiting requests')}>
+          <p>{it ? `La ricerca aspetta prima di chiedere di nuovo a Google: prossimo tentativo ${when}. I dati salvati sono al sicuro.` : `The search waits before asking Google again: next try ${when}. Saved data is safe.`}</p>
+        </Callout>
+      );
+    }
     case 'paused':
       return <p class="state-line">{tr('Paused by you. Nothing runs until you resume.')}</p>;
     case 'stopped':
@@ -256,7 +269,7 @@ export function RunCard({ rv, hero }: { readonly rv: RunView; readonly hero: boo
   const truth = runTruth(rv);
   const sub = subtitle(language, rv, truth, p.now);
   const headId = `run-h-${rv.run.id}`;
-  const tone = truth.tag === 'needs-you' || truth.tag === 'incomplete' || truth.tag === 'no-network' ? 'warn' : truth.tag === 'working' ? 'live' : 'neutral';
+  const tone = truth.tag === 'needs-you' || truth.tag === 'incomplete' || truth.tag === 'no-network' || truth.tag === 'waiting' ? 'warn' : truth.tag === 'working' ? 'live' : 'neutral';
   return (
     <article class={`card run t-${tone}`} id={`run-${rv.run.id}`} aria-labelledby={headId} tabIndex={-1}>
       <header class="card-head">
