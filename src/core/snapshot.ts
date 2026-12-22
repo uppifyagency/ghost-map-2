@@ -18,6 +18,7 @@ import type {
   Snapshot,
   Totals,
 } from '../contract';
+import { MAPS_HOST, type Cooldown } from './gate';
 import { jobHost, jobSubject, type JobRow, type Ledger, type SnapshotRows } from './ledger';
 import { effectiveSpacing, emailStates } from './plan';
 import { areaCoverage, areaGrid } from './geo';
@@ -61,7 +62,7 @@ export function fromRows(rows: SnapshotRows, counter: Counter, storage: { usedBy
     epoch: rows.meta.epoch,
     seq: rows.meta.seq,
     totals: totals(rows, counter, states),
-    runs: visibleRuns(rows.runs).map((run) => runView(run, jobsByRun.get(run.id) ?? [], title)),
+    runs: visibleRuns(rows.runs).map((run) => runView(run, jobsByRun.get(run.id) ?? [], title, rows.mapsCooldown)),
     activity: rows.activity,
     settings: rows.settings,
     storage,
@@ -132,7 +133,12 @@ function activeDetail(input: JobInput, title: (key: PlaceKey) => string | null):
   }
 }
 
-export function runView(run: Run, jobs: readonly JobRow[], title: (key: PlaceKey) => string | null = () => null): RunView {
+export function runView(
+  run: Run,
+  jobs: readonly JobRow[],
+  title: (key: PlaceKey) => string | null = () => null,
+  mapsCooldown: Cooldown | null = null,
+): RunView {
   const tallies = new Map<JobKind, ReturnType<typeof emptyTally>>();
   const outcomes = new Map<Outcome, number>();
   let yielded = 0;
@@ -174,6 +180,7 @@ export function runView(run: Run, jobs: readonly JobRow[], title: (key: PlaceKey
     cells: area === null ? [] : cellViews(run, jobs),
     etaMs: eta(run, jobs),
     attention: run.status === 'running' ? [] : attention(jobs),
+    held: run.status === 'running' && mapsCooldown !== null && jobs.some((j) => jobHost(j.input) === MAPS_HOST) ? { outcome: mapsCooldown.outcome, until: mapsCooldown.until } : null,
   };
 }
 

@@ -300,21 +300,21 @@ export class Engine {
   }
 
   private async commit(job: JobRow, step: Step, epoch: Epoch, life: Life): Promise<void> {
-    try {
+    const save = async (s: Step): Promise<void> => {
       const result = await this.deps.ledger.commit({
         life,
         lease: job.lease ?? '',
         epoch,
         jobId: job.id,
-        step,
+        step: s,
         now: this.deps.clock.now(),
         host: jobHost(job.input),
         policy: this.policy,
       });
       if (result.tag === 'committed' && result.runStatus === 'paused') this.halt(job.runId);
-    } catch {
-      // A failed transaction writes nothing. The lease stays, and the next life reclaims it.
-    }
+    };
+    // A failed transaction writes nothing. The job then spends an attempt, like a request that got no answer.
+    await save(step).catch(() => save(failureStep('deadline'))).catch(() => undefined);
     this.kick(0);
   }
 

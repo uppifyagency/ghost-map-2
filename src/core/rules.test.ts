@@ -144,11 +144,13 @@ describe('SavedIsDone and DoneIsSaved: a saved job is done, and a done job has i
     call?.settle({ ok: true, next: null });
     await h.settle();
     expect(await places(h)).toEqual([]);
-    expect((await jobs(h)).map((j) => j.state.tag)).toEqual(['leased']);
+    // Nothing was written, and the job is back in the queue instead of held by a lease nobody will commit.
+    expect((await jobs(h)).map((j) => j.state.tag)).toEqual(['pending']);
 
     armed.on = false;
     h.kill();
     await h.wake();
+    await h.time.advance(5_000);
     await h.live().engine.tick();
     await h.settle();
     h.wire.open[0]?.settle({ ok: true, next: null });

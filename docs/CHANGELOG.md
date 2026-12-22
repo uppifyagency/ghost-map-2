@@ -5,6 +5,7 @@
 ## Unreleased
 
 - The area filter keeps a business that a second search or an import touched later. Rows without coordinates are handled the same way in every export.
+- An area search that meets a missing connection continues by itself when the network returns. The pause Google asks for survives a restart, and the panel says what a search is waiting for.
 
 ## 0.2.0
 

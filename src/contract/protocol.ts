@@ -148,6 +148,11 @@ export type RunView = {
   readonly etaMs: number | null;
   /** Why the run stopped moving, in the order the panel should explain it. Empty while it works. */
   readonly attention: readonly Outcome[];
+  /**
+   * A running run that asks Google, while Google cannot be reached or limits requests: the outcome that
+   * made the worker hold back, and when the next try may leave. Null or absent while requests flow.
+   */
+  readonly held?: { readonly outcome: Outcome; readonly until: number } | null;
 };
 
 export type Totals = {
