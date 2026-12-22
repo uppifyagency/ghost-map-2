@@ -1,0 +1,23 @@
+/* Saved searches, the queue and the CSV column picker. Built from the panel's own tokens. */
+.queue-note { color: var(--text-2); font-size: var(--fs-caption); line-height: var(--lh-caption); margin-bottom: var(--s2); }
+.plan-list { list-style: none; margin: 0; padding: 0; }
+.plan-list > li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); padding: var(--s2) 0; border-bottom: 1px solid var(--hairline); }
+.plan-list > li:last-child { border-bottom: 0; }
+.plan-n { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; flex: none; font-size: var(--fs-caption); font-weight: 650; font-variant-numeric: tabular-nums; background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); }
+.plan-text { flex: 1 1 12rem; min-width: 0; display: grid; }
+.plan-text b { overflow-wrap: anywhere; }
+.plan-text span { color: var(--text-2); font-size: var(--fs-caption); line-height: var(--lh-caption); overflow-wrap: anywhere; }
+.saved-buttons { display: flex; gap: var(--s1); align-items: center; margin-left: auto; }
+.saved-list .saved-buttons .btn.tinted { min-height: 36px; }
+.saved-edit form { display: grid; gap: var(--s1); width: 100%; }
+.saved-edit .saved-buttons { justify-content: flex-end; }
+.col-list { list-style: none; margin: var(--s2) 0 0; padding: 0; }
+.col-list li { display: flex; align-items: center; gap: var(--s2); padding: 2px 0; border-bottom: 1px solid var(--hairline); }
+.col-list li:last-child { border-bottom: 0; }
+.col-list .check { flex: 1; min-width: 0; align-items: center; }
+.col-list .check span { overflow-wrap: anywhere; }
+.col-move { display: flex; flex: none; }
+.col-move .ic.up { transform: rotate(-90deg); }
+.col-move .ic.down { transform: rotate(90deg); }
+.col-new { font-style: normal; font-size: var(--fs-caption); font-weight: 650; color: var(--accent); margin-left: var(--s1); }
+.save-row { margin-top: var(--s2); }

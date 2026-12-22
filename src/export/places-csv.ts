@@ -134,4 +134,19 @@ export const NEW_COLUMNS: readonly Column[] = [
 
 export const COLUMNS: readonly Column[] = [...LEGACY_COLUMNS, ...NEW_COLUMNS];
 
-export const placesCsvRows = (included: readonly Place[]): string[][] => included.map((p) => COLUMNS.map((c) => c.cell(p)));
+export const placesCsvRows = (included: readonly Place[], columns: readonly Column[] = COLUMNS): string[][] =>
+  included.map((p) => columns.map((c) => c.cell(p)));
+
+/** Every header, in the default order. */
+export const COLUMN_HEADERS: readonly string[] = COLUMNS.map((c) => c.header);
+
+/**
+ * The columns a choice of headers names, in its order. A header no column has any more is skipped;
+ * a choice that names none of them gives every column, so the file is never empty.
+ */
+export function chosenColumns(chosen: readonly string[] | undefined): readonly Column[] {
+  if (chosen === undefined) return COLUMNS;
+  const byHeader = new Map(COLUMNS.map((c) => [c.header, c]));
+  const picked = chosen.flatMap((h) => byHeader.get(h) ?? []);
+  return picked.length > 0 ? picked : COLUMNS;
+}

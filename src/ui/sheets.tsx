@@ -8,6 +8,7 @@ import type { ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { ExportFormat, MapView, MapViewReading, Totals } from '../contract';
 import { AreaFields, type AreaForm } from './area-form';
+import { ColumnsSheet, SaveSearchSheet, SavedSheet, columnsSummary, plansOf } from './plans';
 import { usePanel } from './context';
 import { DELETE_WORD, IMPORT_ACCEPT, checkArea, checkReviews, checkView, parseKeywords, parseWebsites, type ImportPreview, type ReviewsDraft, type ViewForm } from './forms';
 import { Icon, type IconName } from './icons';
@@ -22,6 +23,9 @@ export type Drafts = {
   readonly view: ViewForm;
   readonly setView: (f: ViewForm) => void;
   readonly startView: (view: MapView) => void;
+  /** Opens the save sheet for the area form, once it names a place that exists. */
+  readonly saveArea: () => void;
+  readonly saveView: (view: MapView) => void;
   readonly reviews: ReviewsDraft;
   readonly setReviews: (d: ReviewsDraft) => void;
   readonly importFile: { readonly name: string; readonly text: string } | null;
@@ -54,6 +58,12 @@ export function SheetView({ sheet, drafts }: { readonly sheet: Sheet; readonly d
       return <RestoreSheet />;
     case 'delete':
       return <DeleteSheet />;
+    case 'saved':
+      return <SavedSheet />;
+    case 'save-search':
+      return <SaveSearchSheet config={sheet.config} name={sheet.name} />;
+    case 'columns':
+      return <ColumnsSheet />;
   }
 }
 
@@ -70,6 +80,8 @@ function NewSheet() {
   const p = usePanel();
   const t = p.snapshot.totals;
   const live = new Set(p.snapshot.runs.filter(isLive).map((rv) => rv.run.config.kind));
+  const saved = plansOf(p.snapshot).saved.length;
+  const queueing = it ? 'Una ricerca di zona è in corso: questa aspetta in coda.' : 'An area search is under way: this one waits in the queue.';
   const item = (icon: IconName, label: string, detail: string, onClick: () => void, disabled = false, key = icon) => (
     <li key={key}>
       <button type="button" class="choice" disabled={disabled} onClick={onClick}>
@@ -87,14 +99,14 @@ function NewSheet() {
   return (
     <SheetShell titleId="sheet-new-title" title={tr('Start something new')} icon="plus" onClose={p.close}>
       <ul class="choices">
-        {item('hex', tr('Search an area'), tr('Every place for your keywords inside a circle.'), () => p.open({ kind: 'area' }))}
+        {item('hex', tr('Search an area'), live.has('area') ? queueing : tr('Every place for your keywords inside a circle.'), () => p.open({ kind: 'area' }))}
         {item(
           'pin',
           tr('Search this Maps view'),
-          live.has('area') ? tr('An area search is already running.') : tr('Every place for your keywords in the map you have open in Google Maps.'),
+          live.has('area') ? queueing : tr('Every place for your keywords in the map you have open in Google Maps.'),
           () => p.open({ kind: 'view' }),
-          live.has('area'),
         )}
+        {saved > 0 ? item('search', it ? 'Ricerche salvate' : 'Saved searches', it ? `Salvate: ${saved}. Si avviano con un clic.` : `${saved} saved, one click to start.`, () => p.open({ kind: 'saved' })) : null}
         {item(
           'mail',
           tr('Find emails'),
@@ -142,12 +154,15 @@ function NewSheet() {
 
 function AreaSheet({ drafts }: { readonly drafts: Drafts }) {
   const language = useLanguage();
-  const { tr } = formatFor(language);
+  const { tr, it } = formatFor(language);
   const p = usePanel();
   const blocked = drafts.area.tried && checkArea(drafts.area.draft).errors.length > 0;
   return (
     <SheetShell titleId="sheet-area-title" title={tr('Search an area')} icon="hex" onClose={p.close}>
       <AreaFields form={drafts.area} onChange={drafts.setArea} onSubmit={drafts.startArea} />
+      <div class="save-row">
+        <Button label={it ? 'Salva ricerca' : 'Save search'} icon="plus" kind="link" busy={p.pending === 'area-save'} onClick={drafts.saveArea} />
+      </div>
       <Actions>
         <Button label={tr('Cancel')} kind="glassy" onClick={p.close} />
         <Button label={tr('Start search')} icon="search" kind="tinted" disabled={blocked} busy={p.pending === 'area'} onClick={drafts.startArea} />
@@ -250,6 +265,11 @@ function ViewSheet({ drafts }: { readonly drafts: Drafts }) {
           ) : null}
           <button type="submit" hidden tabIndex={-1} aria-hidden="true" />
         </form>
+      ) : null}
+      {view !== null && check?.config !== null ? (
+        <div class="save-row">
+          <Button label={it ? 'Salva ricerca' : 'Save search'} icon="plus" kind="link" onClick={() => drafts.saveView(view)} />
+        </div>
       ) : null}
       <Actions>
         <Button label={tr('Cancel')} kind="glassy" onClick={p.close} />
@@ -645,6 +665,9 @@ function ExportSheet() {
           </span>
         </p>
       ) : null}
+      <div class="save-row">
+        <Button label={`${it ? 'Colonne del CSV' : 'CSV columns'}: ${columnsSummary(language, plansOf(p.snapshot))}`} icon="list" kind="link" onClick={() => p.open({ kind: 'columns' })} />
+      </div>
       <Actions>
         <Button label={tr('Close')} kind="glassy" onClick={p.close} />
       </Actions>

@@ -7,6 +7,7 @@ import type { Epoch, PlaceKey, RunId } from './ids';
 import type { InsightScope, ReviewInsights } from './insights';
 import type { LibraryFilter, LibraryPage } from './library';
 import type { Activity, Bounds, JobKind, LatLon, Outcome, PlacePatch, Run, RunConfig, Settings } from './model';
+import type { AreaConfig, CsvColumnChoice, QueueOutcome, SavedSearch, SearchPlans } from './plans';
 
 // ---- Commands ----------------------------------------------------------------
 
@@ -56,7 +57,16 @@ export type Command =
   | { readonly type: 'delete-all' }
   | { readonly type: 'factory-reset' }
   /** From the content script while a manual run is on. Stamped with the epoch the page was told. */
-  | { readonly type: 'sightings'; readonly epoch: Epoch; readonly runId: RunId; readonly places: readonly PlacePatch[] };
+  | { readonly type: 'sightings'; readonly epoch: Epoch; readonly runId: RunId; readonly places: readonly PlacePatch[] }
+  /** Starts an area search, or queues it behind the area search that is running or paused. */
+  | { readonly type: 'queue-search'; readonly config: RunConfig }
+  | { readonly type: 'unqueue-search'; readonly id: string }
+  /** Refused with `conflict` when another saved search has the name, unless `replace`. */
+  | { readonly type: 'save-search'; readonly name: string; readonly config: AreaConfig; readonly replace: boolean }
+  | { readonly type: 'rename-search'; readonly id: string; readonly name: string }
+  | { readonly type: 'delete-search'; readonly id: string }
+  /** The places CSV columns, by header and in order. Null goes back to every column. */
+  | { readonly type: 'save-csv-columns'; readonly chosen: readonly string[] | null };
 
 /** The rectangle a Google Maps tab shows, with what it was computed from. */
 export type MapView = {
@@ -128,6 +138,12 @@ export type CommandResult = {
   'delete-all': { epoch: Epoch };
   'factory-reset': { epoch: Epoch };
   sightings: { accepted: number };
+  'queue-search': QueueOutcome;
+  'unqueue-search': { removed: boolean };
+  'save-search': { search: SavedSearch };
+  'rename-search': { search: SavedSearch };
+  'delete-search': { removed: boolean };
+  'save-csv-columns': { choice: CsvColumnChoice | null };
 };
 
 export type ReplyOf<C extends Command> = Reply<CommandResult[C['type']]>;
@@ -231,6 +247,8 @@ export type Snapshot = {
   readonly storage: { readonly usedBytes: number; readonly quotaBytes: number };
   /** Absent before 0.3. */
   readonly autoBackup?: AutoBackup;
+  /** Saved searches, the queue and the CSV columns. Always set by the worker; optional so older snapshots still type-check. */
+  readonly plans?: SearchPlans;
   readonly failures: readonly { readonly placeKey: PlaceKey; readonly title: string; readonly website: string | null; readonly phone: string | null; readonly outcome: Outcome; readonly retryable: boolean }[];
 };
 

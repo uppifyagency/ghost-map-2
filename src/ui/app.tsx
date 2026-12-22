@@ -17,6 +17,7 @@ import { SheetView } from './sheets';
 import type { Sheet, UiState } from './state';
 import { usePanelData } from './store';
 import { useAutoBackup } from './auto-backup';
+import { QueueSection, plansOf, queuedText, suggestedName } from './plans';
 import { truthFor, type Action, type Primary } from './truth';
 import { Button } from './widgets';
 
@@ -68,6 +69,7 @@ function FirstRun({ area, setArea, startArea }: { readonly area: AreaForm; reado
           {tr('Other ways to start')}
         </h2>
         <div class="card list-card">
+          {plansOf(p.snapshot).saved.length > 0 ? <Button kind="row" icon="search" label={language === 'it' ? 'Ricerche salvate' : 'Saved searches'} onClick={() => p.open({ kind: 'saved' })} /> : null}
           <Button kind="row" icon="pin" label={tr('Search this Maps view')} onClick={() => p.open({ kind: 'view' })} />
           <Button kind="row" icon="eye" label={tr('Watch Google Maps while I scroll')} busy={p.pending === 'manual'} onClick={() => void p.send({ type: 'start-run', config: { kind: 'manual' } }, 'manual')} />
           <Button kind="row" icon="upload" label={tr('Import a list of websites')} onClick={() => p.open({ kind: 'import' })} />
@@ -275,12 +277,44 @@ export function App({ client, clock, initial, lens }: AppProps) {
       setArea({ ...area, tried: true, error: `Could not find "${where}". Try the name of a town or city.` });
       return;
     }
-    const reply = await send({ type: 'start-run', config: check.build(place.value.center, where) }, 'area');
+    const reply = await send({ type: 'queue-search', config: check.build(place.value.center, where) }, 'area');
     if (reply.ok) {
+      const outcome = reply.value;
       setArea(blankArea);
       close();
-      setNotice({ text: (lang) => lang === 'it' ? `Ricerca avviata intorno a ${place.value.label}.` : `Area search started around ${place.value.label}.`, tone: 'ok' });
+      setNotice({
+        text: (lang) => outcome.tag === 'queued' ? queuedText(lang, outcome.position) : lang === 'it' ? `Ricerca avviata intorno a ${place.value.label}.` : `Area search started around ${place.value.label}.`,
+        tone: 'ok',
+      });
     } else setArea({ ...area, tried: true, error: reply.error.message });
+  };
+
+  /** Builds the config a start would send, the same way, and offers to save it under a name. */
+  const saveArea = async (): Promise<void> => {
+    const check = checkArea(area.draft);
+    if (check.build === null) {
+      setArea({ ...area, tried: true });
+      return;
+    }
+    const where = area.draft.where.trim();
+    setPending('area-save');
+    const place = await client.send({ type: 'geocode', query: where });
+    setPending(null);
+    if (!place.ok) {
+      setArea({ ...area, tried: true, error: `Could not find "${where}". Try the name of a town or city.` });
+      return;
+    }
+    const config = check.build(place.value.center, where);
+    if (config.kind === 'area') open({ kind: 'save-search', config, name: suggestedName(language, config) });
+  };
+
+  const saveView = (view: MapView): void => {
+    const check = checkView(view, mapView.keywords);
+    if (check.config === null || check.config.kind !== 'area') {
+      setMapView({ ...mapView, tried: true });
+      return;
+    }
+    open({ kind: 'save-search', config: check.config, name: suggestedName(language, check.config) });
   };
 
   const startView = async (view: MapView): Promise<void> => {
@@ -289,11 +323,12 @@ export function App({ client, clock, initial, lens }: AppProps) {
       setMapView({ ...mapView, tried: true });
       return;
     }
-    const reply = await send({ type: 'start-run', config: check.config }, 'view');
+    const reply = await send({ type: 'queue-search', config: check.config }, 'view');
     if (reply.ok) {
+      const outcome = reply.value;
       setMapView(BLANK_VIEW);
       close();
-      setNotice({ text: (lang) => translator(lang)('Area search started on this Maps view.'), tone: 'ok' });
+      setNotice({ text: (lang) => outcome.tag === 'queued' ? queuedText(lang, outcome.position) : translator(lang)('Area search started on this Maps view.'), tone: 'ok' });
     } else setMapView({ ...mapView, tried: true, error: reply.error.message });
   };
 
@@ -355,6 +390,7 @@ export function App({ client, clock, initial, lens }: AppProps) {
       <>
         {hero === null ? null : <MapHero rv={hero} />}
         <NowSection runs={runs} hero={hero} />
+        <QueueSection />
         <NextSection />
         <LibrarySection />
         <ActivitySection />
@@ -419,6 +455,8 @@ export function App({ client, clock, initial, lens }: AppProps) {
     view: mapView,
     setView: setMapView,
     startView: (view: MapView) => void startView(view),
+    saveArea: () => void saveArea(),
+    saveView,
     reviews: reviews ?? { perPlace: String(snapshot?.settings.reviews.perPlace ?? 50), scope: 'without-reviews' as const },
     setReviews,
     importFile: initial?.importFile ?? null,

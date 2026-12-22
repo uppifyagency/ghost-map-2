@@ -31,7 +31,8 @@ export type CountSource = {
 };
 
 export interface Exporter {
-  run(req: { readonly format: ExportFormat; readonly source: ExportSource; readonly now: number }): Promise<ExportFile>;
+  /** `columns`: the places CSV columns by header, in order. Absent, the file has every column. */
+  run(req: { readonly format: ExportFormat; readonly source: ExportSource; readonly now: number; readonly columns?: readonly string[] }): Promise<ExportFile>;
   /** `rows` of every format, as `run` would report it now. The snapshot's export counters read this. */
   count(source: CountSource): ExportCounts;
 }

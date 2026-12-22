@@ -24,6 +24,7 @@ import type { Clock, Engine } from './engine';
 import { LedgerRefusal, type Ledger } from './ledger';
 import { planner, validateConfig } from './plan';
 import { reviewInsights } from './review-insights';
+import { exportColumns, planCommands, readPlans } from './plans';
 import { buildSnapshot, type StorageEstimate } from './snapshot';
 
 export type Geocoder = (query: string) => Promise<{ center: LatLon; label: string } | null>;
@@ -68,7 +69,10 @@ export class Commands {
       return clock.now() - olderThanDays * DAY_MS;
     };
     this.table = {
-      snapshot: () => buildSnapshot(ledger, deps.exporter, storage),
+      snapshot: async () => {
+        const [snapshot, plans] = await Promise.all([buildSnapshot(ledger, deps.exporter, storage), readPlans(ledger)]);
+        return { ...snapshot, plans };
+      },
       'start-run': async (c) => {
         const errors = validateConfig(c.config);
         if (errors.length > 0) throw invalid(errors.join('\n'));
@@ -82,7 +86,10 @@ export class Commands {
       },
       'stop-run': async (c) => {
         engine.halt(c.runId);
-        return { status: await ledger.setRunStatus(c.runId, 'stop', clock.now()) };
+        const status = await ledger.setRunStatus(c.runId, 'stop', clock.now());
+        // Stopping an area search may have started the next queued one.
+        void engine.tick();
+        return { status };
       },
       'resume-run': async (c) => {
         const status = await ledger.setRunStatus(c.runId, 'resume', clock.now());
@@ -148,15 +155,16 @@ export class Commands {
         };
       },
       export: async ({ format, filter }) => {
+        const columns = format === 'places-csv' ? await exportColumns(ledger) : {};
         if (!filter || format === 'backup-jsonl') {
           return deps.exporter.run({
-            format, now: clock.now(),
+            format, now: clock.now(), ...columns,
             source: { places: () => ledger.places(), reviews: () => ledger.reviews(), annotations: () => ledger.annotations() },
           });
         }
         const { rows, reviews } = await ledger.libraryRows(filter.area, libraryMatches(filter), format === 'reviews-csv' || format === 'reviews-jsonl');
         return deps.exporter.run({
-          format, now: clock.now(),
+          format, now: clock.now(), ...columns,
           source: {
             async *places() { for (const row of rows) yield row.place; },
             async *reviews() { yield* reviews; },
@@ -199,6 +207,7 @@ export class Commands {
         return { epoch: await ledger.clear(true) };
       },
       sightings: async (c) => ({ accepted: await ledger.sightings(c.epoch, c.runId, c.places, clock.now()) }),
+      ...planCommands({ ledger, engine, clock }),
     };
   }
 

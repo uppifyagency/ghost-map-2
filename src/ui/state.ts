@@ -1,5 +1,5 @@
 // The only state the panel owns: which page, which sheet, and unsaved drafts. Everything else is the snapshot.
-import type { RunId } from '../contract';
+import type { AreaConfig, RunId } from '../contract';
 
 export type View = 'home' | 'settings';
 
@@ -16,7 +16,10 @@ export type Sheet =
   | { readonly kind: 'stop'; readonly runId: RunId }
   | { readonly kind: 'cleanup' }
   | { readonly kind: 'restore' }
-  | { readonly kind: 'delete' };
+  | { readonly kind: 'delete' }
+  | { readonly kind: 'saved' }
+  | { readonly kind: 'save-search'; readonly config: AreaConfig; readonly name: string }
+  | { readonly kind: 'columns' };
 
 export type SheetKind = Sheet['kind'];
 

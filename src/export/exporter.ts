@@ -7,7 +7,7 @@ import type { ExportCounts, ExportFile, ExportFormat } from '../contract/protoco
 import { contactsFor } from '../email/contacts';
 import { backupText } from './backup';
 import { csvDocument, escapeCsv, isoOrEmpty, phoneCell, excelText } from './cells';
-import { COLUMNS, cidOf, placesCsvRows } from './places-csv';
+import { chosenColumns, cidOf, placesCsvRows } from './places-csv';
 import { selection } from './selection';
 
 const collect = async <T>(items: AsyncIterable<T>): Promise<T[]> => {
@@ -28,11 +28,12 @@ const split = (places: readonly Place[]): Split => {
   return { included, outOfRadius: places.length - included.length };
 };
 
-function placesCsv(places: readonly Place[], now: number): ExportFile {
+function placesCsv(places: readonly Place[], now: number, chosen: readonly string[] | undefined): ExportFile {
   const { included, outOfRadius } = split(places);
+  const columns = chosenColumns(chosen);
   const text = csvDocument(
-    COLUMNS.map((c) => c.header),
-    placesCsvRows(included),
+    columns.map((c) => c.header),
+    placesCsvRows(included, columns),
   );
   return { fileName: `ghost_map_export_${now}.csv`, mime: CSV_MIME, text, rows: included.length, outOfRadius };
 }
@@ -187,11 +188,11 @@ function count({ places, reviewsByPlace, annotations = 0 }: CountSource): Export
 
 export const exporter: Exporter = {
   count,
-  async run({ format, source, now }: { readonly format: ExportFormat; readonly source: ExportSource; readonly now: number }) {
+  async run({ format, source, now, columns }: { readonly format: ExportFormat; readonly source: ExportSource; readonly now: number; readonly columns?: readonly string[] }) {
     const places = await collect(source.places());
     switch (format) {
       case 'places-csv':
-        return placesCsv(places, now);
+        return placesCsv(places, now, columns);
       case 'emails-md':
         return emailsMd(places, now);
       case 'places-json':
