@@ -7,6 +7,7 @@
 - The area filter keeps a business that a second search or an import touched later. Rows without coordinates are handled the same way in every export.
 - An area search that meets a missing connection continues by itself when the network returns. The pause Google asks for survives a restart, and the panel says what a search is waiting for.
 - A review download stopped half way is completed by the next normal run, without duplicates.
+- An email run always ends, even when a website never answers. Slow request rates no longer lose addresses, and stopping a retry leaves its websites available for the next one.
 
 ## 0.2.0
 

@@ -127,7 +127,7 @@ export function SettingsPage({ draft, onChange }: { readonly draft: SettingsDraf
           table={{ en: 'English', it: 'Italiano' }} value={draft.uiLanguage} onPick={(uiLanguage) => onChange({ ...draft, uiLanguage })} />
       </Group>
       <Group title={tr('Email search')}>
-        {field('rpm', tr('Requests per minute'), tr('Across all sites. 2 to 60.'), '/min')}
+        {field('rpm', tr('Requests per minute'), tr('For each site. 2 to 60.'), '/min')}
         {field('sites', tr('Sites at once'), tr('1 to 5.'), '')}
         {field('timeoutS', tr('Give up on a page after'), tr('5 to 120 seconds.'), 's')}
       </Group>
