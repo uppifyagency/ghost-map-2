@@ -14,6 +14,7 @@ import {
   type AreaResults,
   type AreaShape,
   type CommandError,
+  type EmailStatus,
   type Epoch,
   type Job,
   type JobId,
@@ -129,6 +130,23 @@ function union(known: readonly string[] | null, incoming: readonly string[] | nu
   return { list, added: list.length - (known?.length ?? 0) };
 }
 
+/**
+ * The email result a patch brings, or null when it brings none that should count. A check made now
+ * (no time) always counts. A dated result from a backup counts only when it is newer than the one
+ * already known. A backup's "not checked yet" without a time is no result at all.
+ */
+function emailResultOf(patch: PlacePatch, existing: Place | null, now: number): { status: EmailStatus; at: number | null } | null {
+  const status = patch.emailStatus;
+  if (status === undefined) return null;
+  const at = patch.emailCheckedAt;
+  if (at === undefined) {
+    if (status !== 'none') return { status, at: now };
+    return existing === null ? { status, at: null } : null;
+  }
+  const known = existing?.emailCheckedAt ?? null;
+  return known !== null && at <= known ? null : { status, at };
+}
+
 export type MergeResult = { readonly place: Place; readonly changed: boolean; readonly created: boolean; readonly newEmails: number };
 
 function withoutSite(patch: PlacePatch): PlacePatch {
@@ -197,9 +215,10 @@ export function mergePlace(existing: Place | null, patch: PlacePatch, epoch: Epo
   const contains = (s: SearchStamp): boolean => outsideShape(s.shape, fields.latitude, fields.longitude) === false;
   const stamp = kept === null || (offered !== null && !contains(kept) && contains(offered)) ? offered : kept;
   if (existing !== null && stamp !== kept) changed = true;
-  const emailStatus = patch.emailStatus ?? (switched ? 'none' : existing?.emailStatus) ?? 'none';
-  const emailCheckedAt = patch.emailStatus !== undefined ? (patch.emailCheckedAt ?? now) : switched ? null : (existing?.emailCheckedAt ?? patch.emailCheckedAt ?? null);
-  if (patch.emailStatus !== undefined) changed = true;
+  const result = emailResultOf(patch, switched ? null : existing, now);
+  const emailStatus = result?.status ?? (switched ? 'none' : existing?.emailStatus) ?? 'none';
+  const emailCheckedAt = result !== null ? result.at : switched ? null : (existing?.emailCheckedAt ?? null);
+  if (result !== null) changed = true;
 
   const place: Place = {
     ...fields,
@@ -913,9 +932,13 @@ export class Ledger {
     });
   }
 
-  /** Removes places first seen before `cutoff`, with their reviews and observations. */
+  /**
+   * Removes places first seen before `cutoff`, with their reviews and observations, and empties
+   * the restore jobs that are finished, so no copy of a removed row stays behind in them.
+   */
   cleanup(cutoff: number, onlyWithEmail: boolean): Promise<number> {
-    return this.mutate(['places', 'reviews', 'observations'], async (tx) => {
+    return this.mutate(['places', 'reviews', 'observations', 'jobs'], async (tx) => {
+      await emptyFinishedRestores(tx);
       const places = await req<Place[]>(tx.store('places').getAll());
       let removed = 0;
       for (const p of places) {
@@ -940,6 +963,15 @@ export class Ledger {
 }
 
 // ---- helpers inside a transaction -------------------------------------------
+
+async function emptyFinishedRestores(tx: Tx): Promise<void> {
+  for (const tag of ['done', 'failed'] as const) {
+    for (const job of await req<JobRow[]>(tx.store('jobs').index('byTag').getAll(tag))) {
+      if (job.input.kind !== 'restore-batch' || (job.input.places.length === 0 && job.input.reviews.length === 0)) continue;
+      await req(tx.store('jobs').put({ ...job, input: { kind: 'restore-batch', places: [], reviews: [] } }));
+    }
+  }
+}
 
 const initialMeta = (): MetaRow => ({ k: 'meta', epoch: toEpoch(0), life: 0, seq: 0 });
 

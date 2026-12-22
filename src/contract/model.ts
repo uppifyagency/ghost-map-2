@@ -46,7 +46,13 @@ export type RunConfig =
   | { readonly kind: 'enrich'; readonly scope: 'missing-phone-or-website' | 'refresh' }
   | { readonly kind: 'reviews'; readonly perPlace: number; readonly scope: 'all' | 'without-reviews' | 'history' }
   | { readonly kind: 'email'; readonly scope: 'pending' | 'retry-failed' }
-  | { readonly kind: 'restore'; readonly fileName: string; readonly declaredRows: number };
+  | {
+      readonly kind: 'restore';
+      readonly fileName: string;
+      readonly declaredRows: number;
+      /** Rows the header declares that the file did not hold whole: cut off or damaged. Absent before 0.3. */
+      readonly missingRows?: number;
+    };
 
 export type RunKind = RunConfig['kind'];
 

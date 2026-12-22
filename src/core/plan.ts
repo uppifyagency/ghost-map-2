@@ -133,6 +133,8 @@ export function emailStates(places: readonly Place[], jobs: readonly JobRow[]): 
     const last = latest.get(p.key);
     const job = last?.input.kind === 'site-email' && sameSite(p.website, last.input.website) ? last : undefined;
     if (job?.state.tag === 'failed' && p.emailStatus !== 'found') out.set(p.key, job.state.retryable ? 'failed-retryable' : 'failed');
+    // A restored failure has no job behind it: the user may still retry it.
+    else if (job === undefined && (p.emailStatus === 'error' || p.emailStatus === 'blocked')) out.set(p.key, 'failed-retryable');
     else if (p.emailStatus !== 'none' || job?.state.tag === 'done') out.set(p.key, 'checked');
     else out.set(p.key, 'unchecked');
   }

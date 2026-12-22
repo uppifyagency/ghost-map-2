@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { LIBRARY_PAGE_SIZE, type EmailContact, type EmailStatus, type ExportFormat, type LibraryFilter, type LibraryPage, type LibraryRow, type PlaceKey, type ExportFile, type UiLanguage } from '../contract';
+import { LIBRARY_PAGE_SIZE, type EmailContact, type EmailStatus, type ExportFormat, type LibraryFilter, type LibraryPage, type LibraryRow, type PlaceKey, type ExportMeta, type UiLanguage } from '../contract';
 import { usePanel } from './context';
 import { PlaceMap } from './place-map';
 import { formatFor, useFormat } from './format';
@@ -72,7 +72,7 @@ function Details({ row }: { readonly row: LibraryRow }) {
 }
 
 export function LibrarySheet({ formats, feedback }: {
-  readonly feedback: (file: ExportFile) => (language: UiLanguage) => string;
+  readonly feedback: (file: ExportMeta) => (language: UiLanguage) => string;
   readonly formats: readonly { format: ExportFormat; name: string }[];
 }) {
   const language = useLanguage();
@@ -150,7 +150,7 @@ export function LibrarySheet({ formats, feedback }: {
     }
   }, [selected, data?.page, map]);
   const save = async () => {
-    const reply = await p.send({ type: 'export', filter, format }, 'library-save');
+    const reply = await p.exportFile(format, filter, 'library-save');
     if (reply.ok) {
       saveFile(reply.value);
       p.notify({ tone: 'ok', text: feedback(reply.value) });

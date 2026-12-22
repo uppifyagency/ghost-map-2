@@ -150,10 +150,11 @@ export class Commands {
       },
       'restore-backup': async (c) => {
         const content = readBackup(deps.backup, c.text);
-        const config = { kind: 'restore', fileName: c.fileName, declaredRows: content.declaredRows } as const;
+        const missingRows = Math.max(0, content.declaredRows - content.places.length - content.reviews.length);
+        const config = { kind: 'restore', fileName: c.fileName, declaredRows: content.declaredRows, missingRows } as const;
         const runId = await ledger.createRun(config, clock.now(), () => restoreBatches(content));
         void engine.tick();
-        return { runId, declaredRows: content.declaredRows };
+        return { runId, declaredRows: content.declaredRows, missingRows };
       },
       'save-settings': async (c) => {
         const errors = settingsErrors(c.settings);
@@ -191,8 +192,9 @@ export class Commands {
 }
 
 function toError(e: unknown): CommandError {
-  if (e instanceof LedgerRefusal || e instanceof Invalid) return e.error;
-  if (isCommandError(e)) return e;
+  // A plain copy: an Error's own message does not survive the trip to the panel.
+  if (e instanceof LedgerRefusal || e instanceof Invalid) return { code: e.error.code, message: e.error.message };
+  if (isCommandError(e)) return { code: e.code, message: e.message };
   return { code: 'internal', message: e instanceof Error ? e.message : String(e) };
 }
 
