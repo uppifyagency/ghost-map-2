@@ -262,12 +262,13 @@ function ViewSheet({ drafts }: { readonly drafts: Drafts }) {
 
 function EmailSheet() {
   const language = useLanguage();
-  const { tr, it, plural } = formatFor(language);
+  const { tr, it, plural, count } = formatFor(language);
   const p = usePanel();
   const t = p.snapshot.totals;
   const s = p.snapshot.settings.email;
   const scope = t.emailPending > 0 ? 'pending' : 'retry-failed';
   const n = scope === 'pending' ? t.emailPending : t.emailRetryable;
+  const again = t.emailRecheckable ?? 0;
   return (
     <SheetShell titleId="sheet-email-title" title={tr('Find emails')} icon="mail" onClose={p.close}>
       {n === 0 ? (
@@ -285,6 +286,25 @@ function EmailSheet() {
           </p>
         </>
       )}
+      {again > 0 ? (
+        <div class="row-btns">
+          <p class="muted">
+            {it
+              ? `Siti che non hanno dato email o hanno risposto 404 o 403: ${count(again)}. Richiedi di nuovo se il sito è cambiato.`
+              : `${plural(again, 'site')} gave no email or answered 404 or 403. Ask again if the website has changed.`}
+          </p>
+          <Button
+            label={`${tr('Ask again')}: ${plural(again, 'site')}`}
+            icon="refresh"
+            busy={p.pending === 'email-recheck'}
+            onClick={() =>
+              void p.send({ type: 'start-run', config: { kind: 'email', scope: 'recheck' } }, 'email-recheck').then((r) => {
+                if (r.ok) p.close();
+              })
+            }
+          />
+        </div>
+      ) : null}
       <Actions>
         <Button label={tr('Cancel')} kind="glassy" onClick={p.close} />
         <Button

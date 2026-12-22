@@ -144,6 +144,24 @@ async function discoverSitemap(site: SiteUrl, declared: readonly string[], reque
   return pages;
 }
 
+/**
+ * The saved page, or the root of the domain when the saved page is gone: Maps often keeps a
+ * page the site has since removed. The root is asked once, and only when it is another page.
+ */
+async function readHome(site: SiteUrl, request: Request, signal: AbortSignal): Promise<Answer> {
+  const saved = await request(site.home, signal);
+  const root = `${site.origin}/`;
+  if (saved.tag !== 'trouble' || saved.trouble.kind !== 'gone' || site.home === root) return saved;
+  return request(root, signal);
+}
+
+/**
+ * Addresses already read are worth a Step when the step deadline cut the visit short
+ * (the engine aborts with a TimeoutError). Stop and Pause abort otherwise and save nothing.
+ */
+const keepsFacts = (signal: AbortSignal, facts: SiteFacts): boolean =>
+  facts.emails.length > 0 && signal.reason instanceof DOMException && signal.reason.name === 'TimeoutError';
+
 type End = { readonly tag: 'complete' } | { readonly tag: 'cut'; readonly trouble: Trouble };
 
 const ABORTED: Step = {
@@ -230,7 +248,7 @@ async function visit(job: Job<'site-email'>, ctx: StepContext): Promise<Step> {
     return sitemapPromise;
   };
 
-  const homeAnswer = await request(site.home, ctx.signal);
+  const homeAnswer = await readHome(site, request, ctx.signal);
   if (homeAnswer.tag !== 'page') {
     await settle();
     if (homeAnswer.tag === 'aborted') return ABORTED;
@@ -245,11 +263,11 @@ async function visit(job: Job<'site-email'>, ctx: StepContext): Promise<Step> {
   }
 
   const sitemapPages = await sitemapPromise;
-  if (ctx.signal.aborted) return ABORTED;
+  if (ctx.signal.aborted) return keepsFacts(ctx.signal, facts) ? done(facts, outOfTime) : ABORTED;
   const pages = selectPages({
     domain: site.domain,
     base: homeAnswer.page.finalUrl,
-    visited: [site.home, homeAnswer.page.finalUrl],
+    visited: [site.home, homeAnswer.page.url, homeAnswer.page.finalUrl],
     links: home.links,
     lang: home.lang,
     sitemapPages,
@@ -262,7 +280,7 @@ async function visit(job: Job<'site-email'>, ctx: StepContext): Promise<Step> {
   for (const url of pages) {
     if (enough(facts)) break;
     const answer = await request(url, ctx.signal);
-    if (answer.tag === 'aborted') return ABORTED;
+    if (answer.tag === 'aborted') return keepsFacts(ctx.signal, facts) ? done(facts, outOfTime) : ABORTED;
     if (answer.tag === 'out-of-time') {
       end = outOfTime;
       break;

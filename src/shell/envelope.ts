@@ -51,7 +51,7 @@ const parseRunConfig: Parser<RunConfig> = (v) => {
     case 'reviews':
       return { kind: 'reviews', perPlace: int(v['perPlace']), scope: oneOf('all', 'without-reviews', 'history')(v['scope']) };
     case 'email':
-      return { kind: 'email', scope: oneOf('pending', 'retry-failed')(v['scope']) };
+      return { kind: 'email', scope: oneOf('pending', 'retry-failed', 'recheck')(v['scope']) };
     case 'restore':
       return { kind: 'restore', fileName: str(v['fileName']), declaredRows: int(v['declaredRows']) };
     default:

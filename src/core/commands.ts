@@ -17,6 +17,7 @@ import {
   type ReviewDraft,
   type Settings,
 } from '../contract';
+import { hostWithoutWww } from '../email/url';
 import { libraryMatches, selection } from '../export/selection';
 import type { Clock, Engine } from './engine';
 import { LedgerRefusal, type Ledger } from './ledger';
@@ -103,17 +104,18 @@ export class Commands {
         let rejected = 0;
         let duplicates = 0;
         for (const raw of c.hosts) {
-          const host = normalizeHost(raw);
-          if (host === null) {
+          const site = normalizeHost(raw);
+          if (site === null) {
             rejected++;
             continue;
           }
+          const { host, visit } = site;
           const key = placeKeyFromImport(host, fnv1a(host));
           if (patches.has(key)) {
             duplicates++;
             continue;
           }
-          patches.set(key, { key, source: 'import', website: `https://${host}`, websiteDomain: host, title: host });
+          patches.set(key, { key, source: 'import', website: `https://${visit}`, websiteDomain: host, title: host });
         }
         const r = await ledger.importPlaces([...patches.values()], clock.now());
         return { added: r.added, duplicates: duplicates + r.duplicates, rejected };
@@ -246,17 +248,18 @@ function settingsErrors(s: Settings): string[] {
   return errors;
 }
 
-function normalizeHost(raw: string): string | null {
+/** The domain is the site's identity, without `www.`. The visit keeps `www.`: some sites answer only there. */
+function normalizeHost(raw: string): { readonly host: string; readonly visit: string } | null {
   const text = raw.trim().toLowerCase();
   if (text === '') return null;
-  let host: string;
+  let visit: string;
   try {
-    host = new URL(text.includes('://') ? text : `https://${text}`).hostname;
+    visit = new URL(text.includes('://') ? text : `https://${text}`).hostname.replace(/\.$/, '');
   } catch {
     return null;
   }
-  host = host.replace(/^www\./, '');
-  return HOST.test(host) ? host : null;
+  const host = hostWithoutWww(visit);
+  return HOST.test(host) ? { host, visit } : null;
 }
 
 function fnv1a(s: string): string {

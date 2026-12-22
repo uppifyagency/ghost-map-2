@@ -41,6 +41,8 @@ Choose a format in the preview and click **Save** for all matching pages (20 pla
 
 **New → Find emails** visits unchecked business websites. Open a business in the table for **Email check**, the check time when available and reasons for missing results. A blocked request or a page requiring JavaScript can leave you without an address.
 
+When websites gave no address or answered 404 or 403, the same sheet offers **Ask again**. It runs only when you click it and never as part of a normal check. If a saved page is gone, Ghost Map tries the root of the domain once. Websites that answer only on `http` are not visited, because the extension asks Chrome for `https` access only.
+
 **Source** shows the page when known, without query parameters or fragments. **Generic**, **Likely personal**, **PEC** (certified email) and **Uncertain** are estimates. Check **Exportable email**, **Exportable PEC** or **Saved only** before counting addresses. A saved address may be excluded by email or area rules.
 
 Back up first. **New → Refresh Maps details** immediately checks all saved Maps listings, including complete ones, regardless of library filters. Imported domains alone are skipped. New details can replace existing values. Missing values leave earlier details intact. A domain change clears the old site’s emails, PEC, contact sources, social links and tax identifiers. Run **Find emails** again for the new site.

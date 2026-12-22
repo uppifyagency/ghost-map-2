@@ -10,6 +10,7 @@
 - An email run always ends, even when a website never answers. Slow request rates no longer lose addresses, and stopping a retry leaves its websites available for the next one.
 - Exports, backups and restores have no 64 MB limit any more. An incomplete backup file says how many rows are missing, and a restore never replaces a newer website check.
 - **Analyze reviews** shows ratings, owner replies, the trend over time and common words for one business or for the filtered library, from reviews already downloaded.
+- **Find emails** reaches websites that answer only on `www.` and websites whose saved page is gone, keeps addresses read before a slow website runs out of time, and offers **Ask again** for websites that gave nothing.
 
 ## 0.2.0
 

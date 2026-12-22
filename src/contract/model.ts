@@ -45,7 +45,8 @@ export type RunConfig =
     }
   | { readonly kind: 'enrich'; readonly scope: 'missing-phone-or-website' | 'refresh' }
   | { readonly kind: 'reviews'; readonly perPlace: number; readonly scope: 'all' | 'without-reviews' | 'history' }
-  | { readonly kind: 'email'; readonly scope: 'pending' | 'retry-failed' }
+  /** `recheck` asks again the sites that gave no email or answered 404 or 403. Only on the user's explicit choice. */
+  | { readonly kind: 'email'; readonly scope: 'pending' | 'retry-failed' | 'recheck' }
   | {
       readonly kind: 'restore';
       readonly fileName: string;

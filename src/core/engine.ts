@@ -41,6 +41,11 @@ export const STEP_DEADLINE_MS: Readonly<Record<JobKind, number>> = {
   'restore-batch': 60_000,
 };
 const LEASE_GRACE_MS = 15_000;
+/**
+ * After its step deadline a handler is told through the abort and may still answer for this long.
+ * Only the email handler uses it: what it read before the deadline is a finished visit, not a lost one.
+ */
+const ANSWER_GRACE_MS: Readonly<Partial<Record<JobKind, number>>> = { 'site-email': 2_000 };
 
 type Rule =
   | { readonly tag: 'follow' } // a real answer: do what the handler says
@@ -316,14 +321,21 @@ export class Engine {
     arm();
 
     void (async () => {
-      const answer = await Promise.race([
-        runHandler(this.deps.handlers, job, ctx).then(
-          (step) => ({ tag: 'step', step }) as const,
-          (error: unknown) => ({ tag: 'threw', error }) as const,
-        ),
-        deadline,
-      ]);
+      const handled = runHandler(this.deps.handlers, job, ctx).then(
+        (step) => ({ tag: 'step', step }) as const,
+        (error: unknown) => ({ tag: 'threw', error }) as const,
+      );
+      let answer: Answer = await Promise.race([handled, deadline]);
       cancelDeadline();
+      const grace = ANSWER_GRACE_MS[job.input.kind];
+      if (answer === 'deadline' && grace !== undefined) {
+        let cancelGrace: () => void = () => undefined;
+        const late = new Promise<'deadline'>((resolve) => {
+          cancelGrace = this.deps.scheduler.later(grace, () => resolve('deadline'));
+        });
+        answer = await Promise.race([handled, late]);
+        cancelGrace();
+      }
       if (this.flights.get(job.id) === flight) this.flights.delete(job.id);
       const step = toStep(answer, controller.signal);
       if (step === null) return;
