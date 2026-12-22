@@ -63,7 +63,6 @@ import {
   type Settings,
   type Step,
   jobId,
-  parsePlaceKey,
   runId as toRunId,
 } from '../contract';
 
@@ -357,7 +356,7 @@ export type SnapshotRows = {
   readonly runs: readonly Run[];
   readonly jobs: readonly JobRow[];
   readonly places: readonly Place[];
-  /** Reviews per place key, keys without a place row included. */
+  /** Reviews per place key. A review is saved only for a place row and removed with it. */
   readonly reviewsByPlace: ReadonlyMap<PlaceKey, number>;
   readonly reviewCount: number;
   readonly activity: readonly Activity[];
@@ -649,7 +648,9 @@ export class Ledger {
         req<Place[]>(tx.store('places').getAll()),
         readSettings(tx),
       ]);
-      const reviewsByPlace = await countByKey(tx.store('reviews').index('byPlace'));
+      // Each place keeps the count of its reviews, written in the transaction that saves or removes them.
+      const reviewsByPlace = new Map<PlaceKey, number>();
+      for (const p of places) if (p.reviewsFetched > 0) reviewsByPlace.set(p.key, p.reviewsFetched);
       const activity: Activity[] = [];
       await eachCursor(tx.store('activity').openCursor(null, 'prev'), (c) => {
         activity.push(c.value);
@@ -1483,22 +1484,6 @@ function eachCursor(r: IDBRequest<IDBCursorWithValue | null>, visit: (c: IDBCurs
     r.onsuccess = () => {
       const c = r.result;
       if (c === null || !visit(c)) return resolve();
-      c.continue();
-    };
-  });
-}
-
-/** Rows per key of an index whose keys are place keys. */
-function countByKey(index: IDBIndex): Promise<Map<PlaceKey, number>> {
-  return new Promise((resolve, reject) => {
-    const counts = new Map<PlaceKey, number>();
-    const r = index.openKeyCursor();
-    r.onerror = () => reject(r.error ?? new Error('cursor failed'));
-    r.onsuccess = () => {
-      const c = r.result;
-      if (c === null) return resolve(counts);
-      const k = parsePlaceKey(c.key);
-      if (k !== null) counts.set(k, (counts.get(k) ?? 0) + 1);
       c.continue();
     };
   });
