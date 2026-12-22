@@ -1,5 +1,6 @@
 import { sameSite } from './site-identity';
-// The Snapshot is a pure reading of the ledger rows. No number here is a counter.
+// The Snapshot is a pure reading of the ledger rows. The only stored count it reads is each
+// place's reviewsFetched, written in the transaction that saves or removes its reviews.
 import type {
   ActiveDetail,
   CellView,
@@ -38,7 +39,11 @@ export async function buildSnapshot(ledger: Ledger, counter: Counter, storage: S
 
 export function fromRows(rows: SnapshotRows, counter: Counter, storage: { usedBytes: number; quotaBytes: number }): Snapshot {
   const jobsByRun = new Map<RunId, JobRow[]>();
-  for (const j of rows.jobs) jobsByRun.set(j.runId, [...(jobsByRun.get(j.runId) ?? []), j]);
+  for (const j of rows.jobs) {
+    const list = jobsByRun.get(j.runId);
+    if (list === undefined) jobsByRun.set(j.runId, [j]);
+    else list.push(j);
+  }
   const states = emailStates(rows.places, rows.jobs);
   const byKey = new Map(rows.places.map((p) => [p.key, p]));
   const latestFail = new Map<string, JobRow>();

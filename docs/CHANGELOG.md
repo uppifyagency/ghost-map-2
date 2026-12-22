@@ -13,6 +13,7 @@
 - **Find emails** reaches websites that answer only on `www.` and websites whose saved page is gone, keeps addresses read before a slow website runs out of time, and offers **Ask again** for websites that gave nothing.
 - An optional **Automatic backup**, daily or weekly. Backups and **Clean up** protect notes, statuses and tags, and a restore names anything a newer version wrote that it cannot read.
 - **Save search** keeps an area or a Maps view for later. A search started during another one waits in a queue. **CSV columns** chooses what the places CSV contains.
+- The panel refreshes several times faster on large libraries.
 
 ## 0.2.0
 
