@@ -194,6 +194,12 @@ export type Place = Readonly<PlaceFields> & {
   /** Reviews saved for this place, and the newest one, so the next pass stops at the first known review. */
   readonly reviewsFetched: number;
   readonly newestReviewId: ReviewId | null;
+  /**
+   * Set while a reviews download for this place has saved pages but not finished: below the newest
+   * saved reviews some are missing. Page tokens do not outlive a run, so the next download walks the
+   * list from the top, counting saved reviews toward its limit, and clears it when it finishes.
+   */
+  readonly reviewsGap?: true;
 };
 
 /** What a source hands in. The engine merges it under the run's merge rule. */

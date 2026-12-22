@@ -214,6 +214,7 @@ export function mergePlace(existing: Place | null, patch: PlacePatch, epoch: Epo
     emailCheckedAt,
     reviewsFetched: existing?.reviewsFetched ?? 0,
     newestReviewId: existing?.newestReviewId ?? null,
+    ...(existing?.reviewsGap ? { reviewsGap: true } : {}),
   };
   return { place, changed, created: existing === null, newEmails: emails.added };
 }
@@ -750,6 +751,9 @@ export class Ledger {
         const { historyProgress, ...finished } = updated;
         await req(tx.store('jobs').put(finished));
       } else await req(tx.store('jobs').put(updated));
+      if (job.input.kind === 'reviews' && (decision.tag === 'continue' || decision.tag === 'done')) {
+        await markReviewsGap(tx, job.input.placeKey, decision.tag === 'continue');
+      }
       if (decision.tag === 'fail') {
         // Exhausted throttling retries and engine timeouts can end without a handler patch.
         if (!staleSite && job.input.kind === 'site-email' && step.places.length === 0) {
@@ -1077,6 +1081,14 @@ async function saveReviews(tx: Tx, drafts: readonly ReviewDraft[], e: Epoch, now
     await req(tx.store('places').put({ ...place, reviewsFetched: count, newestReviewId: newestId, updatedAt: now }));
   }
   return inserted;
+}
+
+/** A download that will ask for another page leaves a gap until it finishes. */
+async function markReviewsGap(tx: Tx, key: PlaceKey, gap: boolean): Promise<void> {
+  const place = await req<Place | undefined>(tx.store('places').get(key));
+  if (place === undefined || (place.reviewsGap === true) === gap) return;
+  const { reviewsGap: _, ...rest } = place;
+  await req(tx.store('places').put(gap ? { ...rest, reviewsGap: true } : rest));
 }
 
 /** When a review last changed: an edited review may have no publication date. */
