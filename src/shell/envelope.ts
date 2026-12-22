@@ -2,9 +2,13 @@
 // becomes an Envelope here, or a reason it is not one. Nothing past this file
 // sees an unchecked message.
 import {
+  ANNOTATION_LIMITS,
+  CONTACT_STATUSES,
   epoch,
   parsePlaceKey,
   runId,
+  type AnnotationEdit,
+  type PlaceKey,
   type Command,
   type InsightScope,
   type Envelope,
@@ -17,7 +21,7 @@ import {
   type Settings,
 } from '../contract';
 import { parseAreaShape, parsePlacePatch } from '../export/backup';
-import { ParseFail, arrayOf, nullable, int, isRecord, keyOf, nonEmpty, num, object, oneOf, str, type Parser } from '../export/parse';
+import { ParseFail, arrayOf, branded, nullable, int, isRecord, keyOf, nonEmpty, num, object, oneOf, str, type Parser } from '../export/parse';
 
 const fail = (what: string): never => {
   throw new ParseFail(what);
@@ -83,8 +87,38 @@ const FORMATS = ['places-csv', 'emails-md', 'places-json', 'reviews-csv', 'revie
 
 /** A sighting may not carry the times only a restore sets. */
 const sighting: Parser<PlacePatch> = (v) => {
-  const { firstSeenAt: _f, emailCheckedAt: _e, ...patch } = parsePlacePatch(v);
+  const { firstSeenAt: _f, emailCheckedAt: _e, reviewsGap: _g, ...patch } = parsePlacePatch(v);
   return patch;
+};
+
+const placeKeys: Parser<readonly PlaceKey[]> = (v) => {
+  const list = arrayOf(branded(parsePlaceKey))(v);
+  return list.length === 0 || list.length > ANNOTATION_LIMITS.places ? fail(`expected 1 to ${ANNOTATION_LIMITS.places} places`) : list;
+};
+
+const noteText: Parser<string> = (v) => {
+  const s = str(v);
+  return s.trim().length > ANNOTATION_LIMITS.noteChars ? fail(`a note holds up to ${ANNOTATION_LIMITS.noteChars} characters`) : s;
+};
+
+const tagList: Parser<readonly string[]> = (v) => {
+  const list = arrayOf(str)(v);
+  if (list.length > ANNOTATION_LIMITS.tags) return fail(`up to ${ANNOTATION_LIMITS.tags} tags`);
+  return list.some((t) => t.trim().length > ANNOTATION_LIMITS.tagChars) ? fail(`a tag holds up to ${ANNOTATION_LIMITS.tagChars} characters`) : list;
+};
+
+/** Only the fields present are parsed; an edit that names none is refused. */
+const annotationEdit: Parser<AnnotationEdit> = (v) => {
+  if (!isRecord(v)) return fail('expected object');
+  const has = (k: string): boolean => Object.hasOwn(v, k);
+  if (!['status', 'note', 'tags', 'addTags', 'removeTags'].some(has)) return fail('an edit changes at least one field');
+  return {
+    ...(has('status') ? { status: nullable(oneOf(...CONTACT_STATUSES))(v['status']) } : {}),
+    ...(has('note') ? { note: noteText(v['note']) } : {}),
+    ...(has('tags') ? { tags: tagList(v['tags']) } : {}),
+    ...(has('addTags') ? { addTags: tagList(v['addTags']) } : {}),
+    ...(has('removeTags') ? { removeTags: tagList(v['removeTags']) } : {}),
+  };
 };
 
 /** One parser per Command type. The mapped type makes a missing command a compile error. */
@@ -108,7 +142,16 @@ const COMMANDS: { readonly [T in Command['type']]: (v: Record<string, unknown>) 
   'review-insights': (v) => ({ type: 'review-insights', scope: insightScope(v['scope']) }),
   'restore-backup': (v) => ({ type: 'restore-backup', fileName: str(v['fileName']), text: str(v['text']) }),
   'save-settings': (v) => ({ type: 'save-settings', settings: parseSettings(v['settings']) }),
-  cleanup: (v) => ({ type: 'cleanup', olderThanDays: num(v['olderThanDays']), onlyWithEmail: bool(v['onlyWithEmail']) }),
+  cleanup: (v) => ({
+    type: 'cleanup', olderThanDays: num(v['olderThanDays']), onlyWithEmail: bool(v['onlyWithEmail']),
+    ...(v['keepAnnotated'] === undefined ? {} : { keepAnnotated: bool(v['keepAnnotated']) }),
+  }),
+  'cleanup-preview': (v) => ({ type: 'cleanup-preview', olderThanDays: num(v['olderThanDays']), onlyWithEmail: bool(v['onlyWithEmail']) }),
+  annotations: (v) => ({ type: 'annotations', placeKeys: placeKeys(v['placeKeys']) }),
+  annotate: (v) => ({ type: 'annotate', placeKeys: placeKeys(v['placeKeys']), edit: annotationEdit(v['edit']) }),
+  'auto-backup': (v) => ({ type: 'auto-backup', every: oneOf('off', 'daily', 'weekly')(v['every']) }),
+  'auto-backup-claim': () => ({ type: 'auto-backup-claim' }),
+  'auto-backup-done': (v) => ({ type: 'auto-backup-done', token: nonEmpty(v['token']), saved: bool(v['saved']) }),
   'delete-all': () => ({ type: 'delete-all' }),
   'factory-reset': () => ({ type: 'factory-reset' }),
   sightings: (v) => ({ type: 'sightings', epoch: parseEpoch(v['epoch']), runId: id(v['runId']), places: arrayOf(sighting)(v['places']) }),

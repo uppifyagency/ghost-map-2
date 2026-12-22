@@ -18,6 +18,7 @@ import type {
   ReviewDraft,
   Settings,
 } from './model';
+import type { Annotation } from './annotations';
 import type { FeatureId, PlaceKey } from './ids';
 
 export type StepNext =
@@ -34,6 +35,8 @@ export type Step = {
   readonly spawn: readonly JobInput[];
   readonly events: readonly ActivityDraft[];
   readonly next: StepNext;
+  /** Hand-written rows a restore brings. The later edit of each row wins. */
+  readonly annotations?: readonly Annotation[];
 };
 
 export type StepContext = {

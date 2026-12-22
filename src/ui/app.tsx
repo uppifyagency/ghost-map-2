@@ -16,6 +16,7 @@ import { SettingsPage } from './settings';
 import { SheetView } from './sheets';
 import type { Sheet, UiState } from './state';
 import { usePanelData } from './store';
+import { useAutoBackup } from './auto-backup';
 import { truthFor, type Action, type Primary } from './truth';
 import { Button } from './widgets';
 
@@ -227,6 +228,10 @@ export function App({ client, clock, initial, lens }: AppProps) {
     const t = setTimeout(() => setNotice(null), NOTICE_MS);
     return () => clearTimeout(t);
   }, [notice]);
+
+  useAutoBackup(client, snapshot?.autoBackup?.every ?? 'off', (fileName) => {
+    setNotice({ text: (lang) => lang === 'it' ? `Backup automatico salvato: ${fileName}.` : `Automatic backup saved: ${fileName}.`, tone: 'ok' });
+  }, data.refresh);
 
   useEffect(() => {
     if (ui.sheet !== null) return;

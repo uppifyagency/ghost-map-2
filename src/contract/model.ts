@@ -1,4 +1,5 @@
 // The durable model. Everything the extension knows lives in these rows.
+import type { Annotation } from './annotations';
 import type { Epoch, FeatureId, JobId, Life, PlaceKey, ReviewId, RunId } from './ids';
 
 // ---- Outcomes ---------------------------------------------------------------
@@ -86,7 +87,13 @@ export type JobInput =
   | { readonly kind: 'place'; readonly placeKey: PlaceKey }
   | { readonly kind: 'reviews'; readonly placeKey: PlaceKey; readonly limit: number; readonly history?: boolean }
   | { readonly kind: 'site-email'; readonly placeKey: PlaceKey; readonly website: string }
-  | { readonly kind: 'restore-batch'; readonly places: readonly PlacePatch[]; readonly reviews: readonly ReviewDraft[] };
+  | {
+      readonly kind: 'restore-batch';
+      readonly places: readonly PlacePatch[];
+      readonly reviews: readonly ReviewDraft[];
+      /** Hand-written rows of the batch's places. Absent in batches planned before 0.3. */
+      readonly annotations?: readonly Annotation[];
+    };
 
 export type JobKind = JobInput['kind'];
 export type JobInputOf<K extends JobKind> = Extract<JobInput, { kind: K }>;
@@ -217,6 +224,8 @@ export type PlacePatch = { readonly key: PlaceKey; readonly source: 'maps' | 'im
     /** Only a restore sets these, so a backup gives back the original times. */
     readonly firstSeenAt?: number;
     readonly emailCheckedAt?: number;
+    /** Only a restore sets this: the backup's reviews of the place stop above a gap. */
+    readonly reviewsGap?: true;
   };
 
 // ---- Reviews ----------------------------------------------------------------

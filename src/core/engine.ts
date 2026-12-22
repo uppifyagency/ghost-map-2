@@ -410,6 +410,7 @@ export const restoreBatchHandler: KindHandler<'restore-batch'> = {
     outcome: 'ok',
     places: job.input.places,
     reviews: job.input.reviews,
+    ...(job.input.annotations ? { annotations: job.input.annotations } : {}),
     spawn: [],
     events: [],
     next: { tag: 'done' },

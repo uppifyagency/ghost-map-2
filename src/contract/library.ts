@@ -1,3 +1,4 @@
+import type { Annotation } from './annotations';
 import type { RunId } from './ids';
 import type { Place, Run } from './model';
 import type { ExportCounts } from './protocol';
@@ -17,6 +18,8 @@ export type LibraryRow = {
   readonly place: Place;
   readonly observedAt: number | null;
   readonly included: boolean;
+  /** What the user wrote about the business. Absent when there is nothing. */
+  readonly annotation?: Annotation;
 };
 
 export type LibraryPoint = Pick<Place, 'key' | 'title' | 'latitude' | 'longitude'> & { readonly page: number };

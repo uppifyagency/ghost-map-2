@@ -50,7 +50,7 @@ describe('backup', () => {
     expect(content.places.length + content.reviews.length).toBeLessThan(content.declaredRows);
   });
 
-  it('counts garbage lines as rejected and restores the rest', async () => {
+  it('counts garbage lines as rejected, a row of an unknown kind as skipped, and restores the rest', async () => {
     const [header = '', ...rest] = (await backup()).split('\n');
     const garbage = [
       'not json',
@@ -62,7 +62,8 @@ describe('backup', () => {
       '{"type":"place","place":{"key":"cid:2","source":"maps","featureId":"not-a-feature-id"}}',
     ];
     const content = backupReader.read([header, ...garbage, ...rest].join('\r\n'));
-    expect(content.rejected).toBe(garbage.length);
+    expect(content.rejected).toBe(garbage.length - 1);
+    expect(content.skipped).toEqual({ rows: 1, kinds: ['alien'], fields: [] });
     expect(content.places).toEqual(PLACES.map(asPatch));
     expect(content.reviews.length).toBe(SAMPLE_REVIEWS.length);
   });

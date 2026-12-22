@@ -2,7 +2,7 @@
 import { useLanguage, errorText } from './i18n';
 import { formatFor } from './format';
 import type { ComponentChildren } from 'preact';
-import { MAPS_COUNTRIES, MAPS_LANGUAGES } from '../contract';
+import { MAPS_COUNTRIES, MAPS_LANGUAGES, type AutoBackup, type AutoBackupEvery } from '../contract';
 import { usePanel } from './context';
 import { SETTINGS_RULES, checkSettings, type SettingsDraft, type SettingsField } from './forms';
 import { exportFeedback } from './sheets';
@@ -90,6 +90,49 @@ function PickField<K extends string>(props: {
         {options.map((k) => (
           <option lang={props.id === 'set-ui-language' ? k : undefined} key={k} value={k}>
             {name(k)}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
+const AUTO_OFF: AutoBackup = { every: 'off', lastAt: null, failedAt: null };
+
+/** Applies at once, like the other storage actions: it is not part of the settings draft. */
+function AutoBackupField() {
+  const language = useLanguage();
+  const { tr, it, date } = formatFor(language);
+  const p = usePanel();
+  const auto = p.snapshot.autoBackup ?? AUTO_OFF;
+  const choices: readonly (readonly [AutoBackupEvery, string])[] = [['off', tr('Off')], ['daily', tr('Every day')], ['weekly', tr('Every week')]];
+  const last = auto.lastAt === null ? tr('No automatic backup yet.') : it ? `Ultimo backup automatico: ${date(auto.lastAt)}.` : `Last automatic backup: ${date(auto.lastAt)}.`;
+  return (
+    <div class="field">
+      <div class="field-text">
+        <label for="set-auto-backup">{tr('Automatic backup')}</label>
+        <p id="set-auto-backup-help">{tr('Saved to your downloads like Back up, while this panel is open and only when something changed. Applies at once.')}</p>
+        <p id="set-auto-backup-last">{last}</p>
+        {auto.failedAt === null ? null : (
+          <p class="field-error" role="alert">
+            {it ? `Il backup automatico del ${date(auto.failedAt)} non è stato salvato. Il pannello riprova finché resta aperto.` : `The automatic backup of ${date(auto.failedAt)} was not saved. The panel tries again while it is open.`}
+          </p>
+        )}
+      </div>
+      <select
+        id="set-auto-backup"
+        class="pick"
+        value={auto.every}
+        disabled={p.pending === 'auto-backup'}
+        aria-describedby="set-auto-backup-help set-auto-backup-last"
+        onChange={(e) => {
+          const picked = choices.find(([k]) => k === e.currentTarget.value);
+          if (picked !== undefined) void p.send({ type: 'auto-backup', every: picked[0] }, 'auto-backup');
+        }}
+      >
+        {choices.map(([k, name]) => (
+          <option key={k} value={k}>
+            {name}
           </option>
         ))}
       </select>
@@ -194,9 +237,10 @@ export function SettingsPage({ draft, onChange }: { readonly draft: SettingsDraf
           <Button label={tr('Restore')} icon="upload" onClick={() => p.open({ kind: 'restore' })} />
           <Button label={tr('Clean up')} icon="broom" disabled={empty} onClick={() => p.open({ kind: 'cleanup' })} />
         </div>
+        <AutoBackupField />
       </Group>
       <Group title={tr('Start over')} danger>
-        <p class="muted">{empty ? tr('There is nothing to delete yet.') : tr('Removes every place, email and review from this browser.')}</p>
+        <p class="muted">{empty ? tr('There is nothing to delete yet.') : tr('Removes every place, email and review, and every status, note and tag you wrote, from this browser.')}</p>
         <div class="row-btns">
           <Button label={tr('Delete everything')} icon="trash" kind="danger" disabled={empty} onClick={() => p.open({ kind: 'delete' })} />
         </div>

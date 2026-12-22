@@ -3,7 +3,7 @@ import { LibrarySheet } from './library';
 import { missingText } from './format';
 import { useLanguage, errorText, translator } from './i18n';
 import { formatFor } from './format';
-import type { CommandResult, UiLanguage } from '../contract';
+import type { BackupSkipped, CommandResult, UiLanguage } from '../contract';
 import type { ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { ExportFormat, MapView, MapViewReading, Totals } from '../contract';
@@ -489,7 +489,7 @@ function RestoreSheet() {
     <SheetShell titleId="sheet-restore-title" title={tr('Restore a backup')} icon="database" onClose={p.close}>
       {picker.el}
       <p>{tr('Choose a Ghost Map backup (.jsonl). Restoring adds what is missing and never overwrites a value you already have.')}</p>
-      <p>{tr('A backup holds places and reviews, not the history of your searches: restored places do not appear under a past search.')}</p>
+      <p>{tr('A backup holds places, reviews and what you wrote about them, not the history of your searches: restored places do not appear under a past search.')}</p>
       <div class="file-row">
         <Button label={file === null ? tr('Choose a backup') : tr('Choose another file')} icon="file" onClick={picker.pick} />
         {file === null ? null : (
@@ -511,8 +511,11 @@ function RestoreSheet() {
             void p.restoreFile(file.name, file, 'restore').then((r) => {
               if (!r.ok) return;
               const name = file.name;
-              const { declaredRows, missingRows } = r.value;
-              p.notify({ text: (lang) => missingRows > 0 ? missingText(lang, missingRows, declaredRows) : restoringText(lang, declaredRows, name), tone: missingRows > 0 ? 'error' : 'ok' });
+              const { declaredRows, missingRows, skipped } = r.value;
+              p.notify({
+                text: (lang) => (missingRows > 0 ? missingText(lang, missingRows, declaredRows) : restoringText(lang, declaredRows, name)) + skippedText(lang, skipped),
+                tone: missingRows > 0 ? 'error' : 'ok',
+              });
               p.close();
             });
           }}
@@ -520,6 +523,22 @@ function RestoreSheet() {
       </Actions>
     </SheetShell>
   );
+}
+
+function skippedText(lang: UiLanguage, skipped: BackupSkipped | undefined): string {
+  if (skipped === undefined || (skipped.rows === 0 && skipped.fields.length === 0)) return '';
+  const { plural } = formatFor(lang);
+  const it = lang === 'it';
+  const parts: string[] = [];
+  if (skipped.rows > 0) {
+    const kinds = skipped.kinds.join(', ');
+    parts.push(it ? `${plural(skipped.rows, 'row')} di un tipo che questa versione non conosce (${kinds})` : `${plural(skipped.rows, 'row')} of a kind this version does not know (${kinds})`);
+  }
+  if (skipped.fields.length > 0) {
+    const fields = skipped.fields.join(', ');
+    parts.push(it ? `i campi sconosciuti ${fields}` : `the unknown fields ${fields}`);
+  }
+  return it ? ` Saltati da questa versione: ${parts.join(' e ')}.` : ` Skipped by this version: ${parts.join(' and ')}.`;
 }
 
 function restoringText(lang: UiLanguage, declaredRows: number, name: string): string {
@@ -685,9 +704,24 @@ function CleanupSheet() {
   const p = usePanel();
   const [days, setDays] = useState('30');
   const [onlyWithEmail, setOnly] = useState(true);
+  const [removeAnnotated, setRemoveAnnotated] = useState(false);
   const [result, setResult] = useState<CommandResult['cleanup'] | null>(null);
+  const [preview, setPreview] = useState<CommandResult['cleanup-preview'] | null>(null);
   const n = Number(days);
   const valid = days.trim() !== '' && Number.isInteger(n) && n >= 0 && n <= 3650;
+  useEffect(() => {
+    setPreview(null);
+    if (!valid || result !== null) return;
+    let current = true;
+    void p.send({ type: 'cleanup-preview', olderThanDays: n, onlyWithEmail }).then((r) => {
+      if (current && r.ok) setPreview(r.value);
+    });
+    return () => {
+      current = false;
+    };
+  }, [n, valid, onlyWithEmail, result]);
+  const annotated = preview?.annotated ?? 0;
+  const removing = preview === null ? null : preview.places + (removeAnnotated ? annotated : 0);
   return (
     <SheetShell titleId="sheet-cleanup-title" title={tr('Clean up old places')} icon="broom" onClose={p.close}>
       <p>{tr('Removes old places and their reviews from this browser. It cannot be undone.')}</p>
@@ -709,7 +743,25 @@ function CleanupSheet() {
             <small>{tr('Places without one stay, so a later email search can still check them.')}</small>
           </span>
         </label>
+        {annotated === 0 ? null : (
+          <label class="check">
+            <input type="checkbox" checked={removeAnnotated} onChange={(e) => setRemoveAnnotated(e.currentTarget.checked)} />
+            <span>
+              {it ? `Elimina anche ${plural(annotated, 'place')} con le tue note, stati o etichette` : `Also remove ${plural(annotated, 'place')} with your notes, status or tags`}
+              <small>{tr('Unchecked, they stay with everything you wrote about them.')}</small>
+            </span>
+          </label>
+        )}
       </div>
+      {removing === null || result !== null ? null : (
+        <p class="result" role="status" id="cleanup-preview">
+          {removing === 0 ? tr('No place matches. Nothing would be removed.')
+            : it ? `Verranno eliminati ${plural(removing, 'place')}.` : `This removes ${plural(removing, 'place')}.`}
+          {annotated === 0 ? null : removeAnnotated
+            ? (it ? ` Compresi ${count(annotated)} con le tue note.` : ` ${count(annotated)} of them have your notes.`)
+            : (it ? ` ${plural(annotated, 'place')} con le tue note restano.` : ` ${plural(annotated, 'place')} with your notes stay.`)}
+        </p>
+      )}
       {!valid ? (
         <p class="field-error" role="alert">
           {tr('Use a whole number of days, 0 to 3650.')}
@@ -720,6 +772,7 @@ function CleanupSheet() {
           <Icon name="check" />
           {result.removed === 0 ? tr('No place matched. Nothing was removed.')
             : it ? `Luoghi eliminati: ${count(result.removed)}.` : `${plural(result.removed, 'place')} removed.`}
+          {result.kept === undefined ? null : it ? ` Restano ${plural(result.kept, 'place')} con le tue note.` : ` ${plural(result.kept, 'place')} with your notes stayed.`}
         </p>
       )}
       <Actions>
@@ -728,10 +781,10 @@ function CleanupSheet() {
           label={tr('Remove places')}
           icon="trash"
           kind="danger"
-          disabled={!valid || result !== null}
+          disabled={!valid || result !== null || removing === null}
           busy={p.pending === 'cleanup'}
           onClick={() =>
-            void p.send({ type: 'cleanup', olderThanDays: n, onlyWithEmail }, 'cleanup').then((r) => {
+            void p.send({ type: 'cleanup', olderThanDays: n, onlyWithEmail, keepAnnotated: !removeAnnotated }, 'cleanup').then((r) => {
               if (r.ok) setResult(r.value);
             })
           }
@@ -758,6 +811,10 @@ function DeleteSheet() {
         {it ? <>Verranno eliminati da questo browser <b>{plural(t.places, 'place')}</b> e <b>{plural(t.reviews, 'review')}</b>. Luoghi con email: <b>{count(t.withEmail)}</b>. L’operazione è irreversibile.</> : <>
         This removes <b>{plural(t.places, 'place')}</b>, <b>{plural(t.reviews, 'review')}</b> and <b>{plural(t.withEmail, 'place')} with an email</b> from this
         browser. It cannot be undone.</>}
+      </p>
+      <p id="delete-annotated">
+        {it ? <>Elimina anche tutto quello che hai scritto: stati, note ed etichette{(t.annotated ?? 0) > 0 ? <> di <b>{plural(t.annotated ?? 0, 'place')}</b></> : null}.</> : <>
+        It also removes everything you wrote: statuses, notes and tags{(t.annotated ?? 0) > 0 ? <>, on <b>{plural(t.annotated ?? 0, 'place')}</b></> : null}.</>}
       </p>
       {live.length > 0 ? (
         <div class="callout warn">
