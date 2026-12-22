@@ -1,6 +1,7 @@
 // Every export format, each built on the one selection.
 import type { PlaceKey } from '../contract/ids';
 import type { Annotation } from '../contract/annotations';
+import type { PlaceChange } from '../contract/changes';
 import type { Place, Review } from '../contract/model';
 import type { CountSource, Exporter, ExportSource } from '../contract/ports';
 import type { ExportCounts, ExportFile, ExportFormat } from '../contract/protocol';
@@ -156,18 +157,18 @@ function reviewsJsonl(places: readonly Place[], reviews: readonly Review[], now:
 }
 
 /** Everything, unfiltered: a backup that drops rows is not a backup. */
-function backupJsonl(places: readonly Place[], reviews: readonly Review[], annotations: readonly Annotation[], now: number): ExportFile {
+function backupJsonl(places: readonly Place[], reviews: readonly Review[], annotations: readonly Annotation[], changes: readonly PlaceChange[], now: number): ExportFile {
   return {
     fileName: `ghost_map_2_backup_${day(now)}.jsonl`,
     mime: NDJSON_MIME,
-    text: backupText(places, reviews, now, annotations),
-    rows: places.length + reviews.length + annotations.length,
+    text: backupText(places, reviews, now, annotations, changes),
+    rows: places.length + reviews.length + annotations.length + changes.length,
     outOfRadius: 0,
   };
 }
 
 /** The `rows` every format reports, from the same rules the formats apply. */
-function count({ places, reviewsByPlace, annotations = 0 }: CountSource): ExportCounts {
+function count({ places, reviewsByPlace, annotations = 0, changes = 0 }: CountSource): ExportCounts {
   const { included } = split(places);
   const byKey = new Map<PlaceKey, Place>(places.map((p) => [p.key, p]));
   let reviews = 0;
@@ -183,7 +184,7 @@ function count({ places, reviewsByPlace, annotations = 0 }: CountSource): Export
     'failed-csv': included.filter((p) => failureOf(p) !== null).length,
     'reviews-csv': reviews,
     'reviews-jsonl': reviews,
-    'backup-jsonl': places.length + allReviews + annotations,
+    'backup-jsonl': places.length + allReviews + annotations + changes,
   };
 }
 
@@ -212,7 +213,10 @@ export const exporter: Exporter = {
       case 'reviews-jsonl':
         return reviewsJsonl(places, await collect(source.reviews()), now);
       case 'backup-jsonl':
-        return backupJsonl(places, await collect(source.reviews()), source.annotations ? await collect(source.annotations()) : [], now);
+        return backupJsonl(
+          places, await collect(source.reviews()), source.annotations ? await collect(source.annotations()) : [],
+          source.changes ? await collect(source.changes()) : [], now,
+        );
       default: {
         const unhandled: never = format;
         throw new Error(`unhandled export format ${String(unhandled)}`);

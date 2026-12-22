@@ -3,6 +3,7 @@
 import { outsideShape } from '../export/selection';
 import type { Cooldown } from './gate';
 import { areaCells } from './plan';
+import { changesBetween, isNewValue } from './changes';
 import { sameSite, siteDomain } from './site-identity';
 import {
   AUTO_BACKUP_KEY,
@@ -25,10 +26,14 @@ import {
   BLOCKED_OUTCOMES,
   epoch as toEpoch,
   life as toLife,
+  parsePlaceKey,
   type Activity,
   type ActivityDraft,
   type Annotation,
   type AnnotationEdit,
+  CHANGE_LIMITS,
+  TRACKED_FIELDS,
+  type PlaceChange,
   type AutoBackup,
   type AutoBackupEvery,
   type AreaConfig,
@@ -174,7 +179,14 @@ function emailResultOf(patch: PlacePatch, existing: Place | null, now: number): 
   return known !== null && at <= known ? null : { status, at };
 }
 
-export type MergeResult = { readonly place: Place; readonly changed: boolean; readonly created: boolean; readonly newEmails: number };
+export type MergeResult = {
+  readonly place: Place;
+  readonly changed: boolean;
+  readonly created: boolean;
+  readonly newEmails: number;
+  /** Tracked fields of a saved place that now hold a different value. Empty for a new place. */
+  readonly changes: readonly PlaceChange[];
+};
 
 function withoutSite(patch: PlacePatch): PlacePatch {
   const {
@@ -189,7 +201,7 @@ function withoutSite(patch: PlacePatch): PlacePatch {
  * Exceptions: `emailStatus` replaces, `emails` and `pec` are unioned, `stamp` is set if absent and
  * replaced only by one whose area contains the place when the current one does not.
  */
-export function mergePlace(existing: Place | null, patch: PlacePatch, epoch: Epoch, now: number, refresh = false): MergeResult {
+export function mergePlace(existing: Place | null, patch: PlacePatch, epoch: Epoch, now: number, refresh = false, fresh = false): MergeResult {
   const fields: PlaceFields = existing === null ? emptyFields() : pickFields(existing);
   const current = siteDomain(fields.website) ?? siteDomain(fields.websiteDomain);
   const website = siteDomain(patch.website);
@@ -213,6 +225,7 @@ export function mergePlace(existing: Place | null, patch: PlacePatch, epoch: Epo
     if (refresh && (k === 'websiteDomain' || (k === 'website' && domain === null))) continue;
     if (fill(fields, patch, k, refresh)) changed = true;
   }
+  if (fresh && !refresh && freshen(fields, patch)) changed = true;
   if (domain !== null && fields.websiteDomain !== domain) {
     fields.websiteDomain = domain;
     changed = true;
@@ -265,7 +278,38 @@ export function mergePlace(existing: Place | null, patch: PlacePatch, epoch: Epo
     newestReviewId: existing?.newestReviewId ?? null,
     ...(reviewsGap ? { reviewsGap: true } : {}),
   };
-  return { place, changed, created: existing === null, newEmails: emails.added };
+  const changes = existing === null ? [] : changesBetween(place.key, existing, place, now);
+  return { place, changed, created: existing === null, newEmails: emails.added, changes };
+}
+
+/**
+ * A new Maps answer replaces title, rating, review count and phone when its value is a real change,
+ * and the open state when the business opened or closed for good or for now, not when the hour moved.
+ */
+function freshen(fields: PlaceFields, patch: PlacePatch): boolean {
+  let changed = false;
+  if (isNewValue('title', fields.title, patch.title) && patch.title) {
+    fields.title = patch.title;
+    changed = true;
+  }
+  if (isNewValue('phone', fields.phone, patch.phone) && patch.phone) {
+    fields.phone = patch.phone;
+    changed = true;
+  }
+  if (isNewValue('rating', fields.rating, patch.rating) && typeof patch.rating === 'number') {
+    fields.rating = patch.rating;
+    changed = true;
+  }
+  if (isNewValue('reviewCount', fields.reviewCount, patch.reviewCount) && typeof patch.reviewCount === 'number') {
+    fields.reviewCount = patch.reviewCount;
+    changed = true;
+  }
+  if (isNewValue('openStatus', fields.openStatusShort, patch.openStatusShort) && patch.openStatusShort) {
+    fields.openStatusShort = patch.openStatusShort;
+    fields.openStatusFull = patch.openStatusFull ?? null;
+    changed = true;
+  }
+  return changed;
 }
 
 function pickFields(p: Place): PlaceFields {
@@ -289,6 +333,8 @@ function req<T>(r: IDBRequest<T>): Promise<T> {
 type Tx = {
   readonly raw: IDBTransaction;
   store(name: StoreName): IDBObjectStore;
+  /** The IDBKeyRange of the same implementation as the database. */
+  readonly range: typeof IDBKeyRange;
 };
 
 /** Thrown inside a transaction to abort it and reply with a typed error. */
@@ -368,6 +414,8 @@ export type SnapshotRows = {
   /** Hand-written rows, cleared ones included: the rows a backup carries. */
   readonly annotationRows: number;
   readonly autoBackup: AutoBackup;
+  /** History rows, counted without reading them: the backup carries them all. */
+  readonly changeRows: number;
 };
 
 const CREATING_KINDS: ReadonlySet<JobKind> = new Set<JobKind>(['cell', 'restore-batch']);
@@ -526,7 +574,7 @@ export class Ledger {
       raw.oncomplete = () => resolve();
       raw.onabort = () => reject(raw.error ?? new Error('transaction aborted'));
     });
-    const tx: Tx = { raw, store: (name) => raw.objectStore(name) };
+    const tx: Tx = { raw, store: (name) => raw.objectStore(name), range: this.keyRange };
     let value: T;
     try {
       value = await fn(tx);
@@ -621,7 +669,19 @@ export class Ledger {
     yield* this.chunks<Annotation>('annotations');
   }
 
-  private async *chunks<T>(store: 'places' | 'reviews' | 'annotations'): AsyncIterable<T> {
+  async *changes(): AsyncIterable<PlaceChange> {
+    yield* this.chunks<PlaceChange>('changes');
+  }
+
+  /** The history of one place, newest first. */
+  placeChanges(key: PlaceKey): Promise<PlaceChange[]> {
+    return this.run(['changes'], 'readonly', async (tx) => {
+      const rows = await req<PlaceChange[]>(tx.store('changes').getAll(placeRange(tx, key)));
+      return rows.sort((a, b) => b.at - a.at || TRACKED_FIELDS.indexOf(a.field) - TRACKED_FIELDS.indexOf(b.field));
+    });
+  }
+
+  private async *chunks<T>(store: 'places' | 'reviews' | 'annotations' | 'changes'): AsyncIterable<T> {
     let after: IDBValidKey | null = null;
     for (;;) {
       const from: IDBValidKey | null = after;
@@ -661,13 +721,17 @@ export class Ledger {
       const notes = await req<Annotation[]>(tx.store('annotations').getAll());
       const annotated = notes.filter((a) => !isBlank(a)).length;
       const autoBackup = autoBackupView(await readAutoBackup(tx));
-      return { meta, runs, jobs, places, reviewsByPlace, reviewCount, activity, settings, mapsCooldown, annotated, annotationRows: notes.length, autoBackup };
+      const changeRows = await req(tx.store('changes').count());
+      return { meta, runs, jobs, places, reviewsByPlace, reviewCount, activity, settings, mapsCooldown, annotated, annotationRows: notes.length, autoBackup, changeRows };
     });
   }
 
-  /** History, matching places and optional review bodies all come from one revision. */
-  libraryRows(area: RunId | null, matches: (p: Place, a: Annotation | undefined) => boolean, withReviews: boolean) {
-    return this.run(['runs', 'places', 'observations', 'reviews', 'annotations'], 'readonly', async (tx) => {
+  /**
+   * History, matching places and optional review bodies all come from one revision.
+   * `changedSince`: only places with a history row at or after this time.
+   */
+  libraryRows(area: RunId | null, matches: (p: Place, a: Annotation | undefined) => boolean, withReviews: boolean, changedSince: number | null = null) {
+    return this.run(['runs', 'places', 'observations', 'reviews', 'annotations', 'changes'], 'readonly', async (tx) => {
       const runs = await req<RunRow[]>(tx.store('runs').getAll());
       const history = runs.filter(r => r.config.kind === 'area')
         .sort((a, b) => b.createdAt - a.createdAt)
@@ -685,7 +749,8 @@ export class Ledger {
       }
       const annotations = new Map<PlaceKey, Annotation>();
       for (const a of await req<Annotation[]>(tx.store('annotations').getAll())) if (!isBlank(a)) annotations.set(a.placeKey, a);
-      const rows = candidates.filter(row => matches(row.place, annotations.get(row.place.key)));
+      const recent = changedSince === null ? null : await changedAfter(tx, changedSince);
+      const rows = candidates.filter(row => (recent === null || recent.has(row.place.key)) && matches(row.place, annotations.get(row.place.key)));
       const reviews: Review[] = [];
       if (withReviews) {
         const index = tx.store('reviews').index('byPlace');
@@ -779,7 +844,7 @@ export class Ledger {
    * epoch, the lease and the run status. If any check fails nothing is written.
    */
   commit(c: CommitRequest): Promise<CommitResult> {
-    return this.mutate(['runs', 'jobs', 'places', 'reviews', 'activity', 'observations', 'annotations'], async (tx, meta) => {
+    return this.mutate(['runs', 'jobs', 'places', 'reviews', 'activity', 'observations', 'annotations', 'changes'], async (tx, meta) => {
       if (meta.epoch !== c.epoch) return refused('epoch');
       const job = await req<JobRow | undefined>(tx.store('jobs').get(c.jobId));
       if (job === undefined || job.state.tag !== 'leased' || job.state.life !== c.life || job.lease !== c.lease) return refused('lease');
@@ -791,6 +856,7 @@ export class Ledger {
       const mayCreate = CREATING_KINDS.has(job.input.kind);
       const stamp = areaStamp(run, job.input.kind);
       const refresh = job.input.kind === 'place' && run.config.kind === 'enrich' && run.config.scope === 'refresh';
+      const fresh = job.input.kind === 'cell' || job.input.kind === 'place';
       const staleSite = job.input.kind === 'site-email' && !sameSite(
         (await req<Place | undefined>(tx.store('places').get(job.input.placeKey)))?.website ?? null, job.input.website,
       );
@@ -799,9 +865,12 @@ export class Ledger {
         : c.step;
       let yielded = 0;
       let firstNewTitle: string | null = null;
+      // A place listed twice in one answer is one observation: the first listing is the fresh one.
+      const listed = new Set<PlaceKey>();
       for (const found of step.places) {
         const patch = stamp === null ? found : { ...found, stamp };
-        const r = await upsertPlace(tx, patch, meta.epoch, c.now, mayCreate, refresh);
+        const r = await upsertPlace(tx, patch, meta.epoch, c.now, mayCreate, refresh, fresh && !listed.has(found.key));
+        listed.add(found.key);
         if (refresh) {
           yielded += Number(r.changed);
           continue;
@@ -815,6 +884,7 @@ export class Ledger {
       if (stamp !== null) await observe(tx, run.id, step.places, c.now);
       yielded += await saveReviews(tx, step.reviews, meta.epoch, c.now);
       await restoreAnnotations(tx, step.annotations ?? []);
+      await restoreChanges(tx, step.changes ?? []);
 
       for (const [i, input] of step.spawn.entries()) {
         await req(tx.store('jobs').add(newJob(jobId(`${job.id}.${seq}.${i}`), job.runId, meta.epoch, input, c.now)));
@@ -957,7 +1027,7 @@ export class Ledger {
 
   /** Places seen by the content script, accepted only for a running manual run of the current epoch. */
   sightings(e: Epoch, id: RunId, patches: readonly PlacePatch[], now: number): Promise<number> {
-    return this.mutate(['runs', 'places', 'activity'], async (tx, meta) => {
+    return this.mutate(['runs', 'places', 'activity', 'changes'], async (tx, meta) => {
       if (e !== meta.epoch) throw new LedgerRefusal({ code: 'stale_epoch', message: `epoch ${e} is not ${meta.epoch}` });
       const run = await req<Run | undefined>(tx.store('runs').get(id));
       if (run === undefined || run.config.kind !== 'manual' || run.status !== 'running') {
@@ -965,8 +1035,10 @@ export class Ledger {
       }
       let created = 0;
       let firstTitle: string | null = null;
+      const listed = new Set<PlaceKey>();
       for (const p of patches) {
-        const r = await upsertPlace(tx, p, meta.epoch, now, true);
+        const r = await upsertPlace(tx, p, meta.epoch, now, true, false, !listed.has(p.key));
+        listed.add(p.key);
         if (r.created) {
           created++;
           firstTitle ??= r.place.title ?? r.place.key;
@@ -1085,7 +1157,7 @@ export class Ledger {
    * something that changed since the last save that worked, and no other panel holds a live claim.
    */
   claimAutoBackup(token: string, now: number): Promise<string | null> {
-    return this.mutate(['meta', 'places', 'reviews', 'annotations'], async (tx) => {
+    return this.mutate(['meta', 'places', 'reviews', 'annotations', 'changes'], async (tx) => {
       const row = await readAutoBackup(tx);
       if (!mayClaim(row, now)) return { value: null, changed: false };
       const mark = await archiveMark(tx);
@@ -1206,7 +1278,8 @@ export class Ledger {
 async function emptyFinishedRestores(tx: Tx): Promise<void> {
   for (const tag of ['done', 'failed'] as const) {
     for (const job of await req<JobRow[]>(tx.store('jobs').index('byTag').getAll(tag))) {
-      if (job.input.kind !== 'restore-batch' || (job.input.places.length === 0 && job.input.reviews.length === 0 && !job.input.annotations?.length)) continue;
+      if (job.input.kind !== 'restore-batch') continue;
+      if (job.input.places.length === 0 && job.input.reviews.length === 0 && !job.input.annotations?.length && !job.input.changes?.length) continue;
       await req(tx.store('jobs').put({ ...job, input: { kind: 'restore-batch', places: [], reviews: [] } }));
     }
   }
@@ -1225,15 +1298,17 @@ async function readAutoBackup(tx: Tx): Promise<AutoBackupRow> {
 }
 
 async function archiveMark(tx: Tx): Promise<ArchiveMark> {
-  const [places, reviews, notes] = await Promise.all([
+  const [places, reviews, notes, changes] = await Promise.all([
     req<Place[]>(tx.store('places').getAll()),
     req(tx.store('reviews').count()),
     req<Annotation[]>(tx.store('annotations').getAll()),
+    req(tx.store('changes').count()),
   ]);
   return {
     places: places.length,
     reviews,
     annotations: notes.length,
+    changes,
     placeChange: places.reduce((m, p) => Math.max(m, p.updatedAt), 0),
     edit: notes.reduce((m, a) => Math.max(m, a.editedAt), 0),
   };
@@ -1433,12 +1508,60 @@ async function observe(tx: Tx, run: RunId, patches: readonly PlacePatch[], now: 
   }
 }
 
-async function upsertPlace(tx: Tx, patch: PlacePatch, e: Epoch, now: number, mayCreate: boolean, refresh = false): Promise<MergeResult> {
+async function upsertPlace(tx: Tx, patch: PlacePatch, e: Epoch, now: number, mayCreate: boolean, refresh = false, fresh = false): Promise<MergeResult> {
   const existing = (await req<Place | undefined>(tx.store('places').get(patch.key))) ?? null;
-  const merged = mergePlace(existing, patch, e, now, refresh);
-  if (existing === null && !mayCreate) return { ...merged, changed: false, created: false, newEmails: 0 };
+  const merged = mergePlace(existing, patch, e, now, refresh, fresh);
+  if (existing === null && !mayCreate) return { ...merged, changed: false, created: false, newEmails: 0, changes: [] };
   if (merged.changed) await req(tx.store('places').put(merged.place));
+  if (merged.changes.length > 0) await saveChanges(tx, merged.changes);
   return merged;
+}
+
+/** Saves history rows, then keeps the newest `CHANGE_LIMITS.perPlace` of each place they touch. */
+async function saveChanges(tx: Tx, rows: readonly PlaceChange[]): Promise<void> {
+  const store = tx.store('changes');
+  for (const row of rows) await req(store.put(row));
+  for (const key of new Set(rows.map((r) => r.placeKey))) {
+    const range = placeRange(tx, key);
+    let extra = (await req(store.count(range))) - CHANGE_LIMITS.perPlace;
+    if (extra <= 0) continue;
+    await eachCursor(store.openCursor(range), (c) => {
+      c.delete();
+      return --extra > 0;
+    });
+  }
+}
+
+/**
+ * Places whose newest history row is at or after `since`. Walks the keys backwards and jumps from the
+ * newest row of a place to the previous place, so it reads one key per place with a history.
+ */
+function changedAfter(tx: Tx, since: number): Promise<Set<PlaceKey>> {
+  return new Promise((resolve, reject) => {
+    const found = new Set<PlaceKey>();
+    const r = tx.store('changes').openKeyCursor(null, 'prev');
+    r.onerror = () => reject(r.error ?? new Error('cursor failed'));
+    r.onsuccess = () => {
+      const c = r.result;
+      if (c === null) return resolve(found);
+      const k: readonly unknown[] = Array.isArray(c.key) ? c.key : [];
+      const key = parsePlaceKey(k[0]);
+      if (key === null) return resolve(found);
+      const at = k[1];
+      if (typeof at === 'number' && at >= since) found.add(key);
+      c.continue([key]);
+    };
+  });
+}
+
+/** Every history row of one place: keys `[placeKey, at, field]`. */
+const placeRange = (tx: Tx, key: PlaceKey): IDBKeyRange => tx.range.bound([key], [key, []]);
+
+/** A backup's history rows of saved places. A row already saved is written again, the same. */
+async function restoreChanges(tx: Tx, rows: readonly PlaceChange[]): Promise<void> {
+  const saved: PlaceChange[] = [];
+  for (const row of rows) if ((await req(tx.store('places').count(row.placeKey))) > 0) saved.push(row);
+  if (saved.length > 0) await saveChanges(tx, saved);
 }
 
 /** Saves new reviews (a known one changes nothing) and refreshes each touched place's review fields. */

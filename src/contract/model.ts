@@ -1,5 +1,6 @@
 // The durable model. Everything the extension knows lives in these rows.
 import type { Annotation } from './annotations';
+import type { PlaceChange } from './changes';
 import type { Epoch, FeatureId, JobId, Life, PlaceKey, ReviewId, RunId } from './ids';
 
 // ---- Outcomes ---------------------------------------------------------------
@@ -93,6 +94,8 @@ export type JobInput =
       readonly reviews: readonly ReviewDraft[];
       /** Hand-written rows of the batch's places. Absent in batches planned before 0.3. */
       readonly annotations?: readonly Annotation[];
+      /** History rows of the batch's places. Absent in batches planned before 0.3. */
+      readonly changes?: readonly PlaceChange[];
     };
 
 export type JobKind = JobInput['kind'];
@@ -143,6 +146,8 @@ export type SearchStamp = { readonly runId: RunId; readonly shape: AreaShape };
 /**
  * Every field a source can fill. `null` means "not known yet".
  * Except for explicit Maps refreshes, a patch fills empty fields and never overwrites a known value.
+ * A new Maps answer (area search, place detail, sighting) also replaces title, rating, review count,
+ * phone and open state, and the ledger records each real change as a `PlaceChange`.
  */
 export type PlaceFields = {
   title: string | null;

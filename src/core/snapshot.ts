@@ -85,7 +85,7 @@ function totals(rows: SnapshotRows, counter: Counter, states: ReadonlyMap<string
     if (p.website !== null) withWebsite++;
     if (hasEmail(p)) withEmail++;
   }
-  const exportRows = counter.count({ places: rows.places, reviewsByPlace: rows.reviewsByPlace, annotations: rows.annotationRows });
+  const exportRows = counter.count({ places: rows.places, reviewsByPlace: rows.reviewsByPlace, annotations: rows.annotationRows, changes: rows.changeRows });
   const count = (s: string): number => [...states.values()].filter((v) => v === s).length;
   return {
     places: rows.places.length,

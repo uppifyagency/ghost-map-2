@@ -3,6 +3,7 @@
 // The panel holds no state of its own beyond unsaved form drafts. It sends a
 // Command, and it redraws from a Snapshot every time the worker says "changed".
 import type { Annotation, AnnotationEdit, AutoBackup, AutoBackupEvery, BackupSkipped } from './annotations';
+import type { PlaceChange } from './changes';
 import type { Epoch, PlaceKey, RunId } from './ids';
 import type { InsightScope, ReviewInsights } from './insights';
 import type { LibraryFilter, LibraryPage } from './library';
@@ -66,7 +67,9 @@ export type Command =
   | { readonly type: 'rename-search'; readonly id: string; readonly name: string }
   | { readonly type: 'delete-search'; readonly id: string }
   /** The places CSV columns, by header and in order. Null goes back to every column. */
-  | { readonly type: 'save-csv-columns'; readonly chosen: readonly string[] | null };
+  | { readonly type: 'save-csv-columns'; readonly chosen: readonly string[] | null }
+  /** The saved history of one business, newest first: at most `CHANGE_LIMITS.perPlace` rows. */
+  | { readonly type: 'place-changes'; readonly placeKey: PlaceKey };
 
 /** The rectangle a Google Maps tab shows, with what it was computed from. */
 export type MapView = {
@@ -144,6 +147,7 @@ export type CommandResult = {
   'rename-search': { search: SavedSearch };
   'delete-search': { removed: boolean };
   'save-csv-columns': { choice: CsvColumnChoice | null };
+  'place-changes': { changes: readonly PlaceChange[] };
 };
 
 export type ReplyOf<C extends Command> = Reply<CommandResult[C['type']]>;

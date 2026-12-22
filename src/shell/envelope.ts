@@ -85,15 +85,16 @@ const filterTag: Parser<string> = (v) => {
   const s = str(v);
   return s.trim().length > ANNOTATION_LIMITS.tagChars ? fail(`a tag holds up to ${ANNOTATION_LIMITS.tagChars} characters`) : s;
 };
-/** `contact` and `tag` came later: a sender that leaves them out filters on neither. */
+/** `contact`, `tag` and `changed` came later: a sender that leaves them out filters on none of them. */
 const libraryFilter: Parser<LibraryFilter> = (v) => {
   const fields = filterFields(v);
   if (!isRecord(v)) return fields;
-  const { contact, tag } = v;
+  const { contact, tag, changed } = v;
   return {
     ...fields,
     ...(contact === undefined ? {} : { contact: oneOf('all', 'none', ...CONTACT_STATUSES)(contact) }),
     ...(tag === undefined ? {} : { tag: filterTag(tag) }),
+    ...(changed === undefined ? {} : { changed: bool(changed) }),
   };
 };
 const insightScope: Parser<InsightScope> = (v) => {
@@ -183,6 +184,7 @@ const COMMANDS: { readonly [T in Command['type']]: (v: Record<string, unknown>) 
   'rename-search': (v) => ({ type: 'rename-search', id: nonEmpty(v['id']), name: str(v['name']) }),
   'delete-search': (v) => ({ type: 'delete-search', id: nonEmpty(v['id']) }),
   'save-csv-columns': (v) => ({ type: 'save-csv-columns', chosen: nullable(arrayOf(str))(v['chosen']) }),
+  'place-changes': (v) => ({ type: 'place-changes', placeKey: branded(parsePlaceKey)(v['placeKey']) }),
 };
 
 const isCommandType = (t: unknown): t is Command['type'] => typeof t === 'string' && Object.hasOwn(COMMANDS, t);

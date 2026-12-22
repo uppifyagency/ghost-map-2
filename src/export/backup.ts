@@ -1,7 +1,8 @@
 // Backup file (JSON Lines) and its reader.
 //
 //   line 1   { format, formatVersion, createdAt, places, reviews, annotations }
-//   line 2…  { type: 'place', place }, { type: 'review', review } or { type: 'annotation', annotation }, epoch left out
+//   line 2…  { type: 'place', place }, { type: 'review', review }, { type: 'annotation', annotation }
+//            or { type: 'change', change }, epoch left out
 //
 // One record per line: a damaged line costs that record, not the file.
 //
@@ -9,9 +10,13 @@
 // apart. A reader from before 0.3 restores the places and reviews of such a file, finds nothing
 // missing, and skips the annotation lines without saying so: it rejects a line of unknown type.
 // This reader counts and names the rows and fields it does not know instead.
+//
+// History rows (0.3, entry 10) follow the same rule: `change` lines, counted apart in the header.
+// A reader that only knows annotations declares them as skipped and restores everything else.
 import { sourceUrl } from '../email/contacts';
 import { parseFeatureId, parsePlaceKey, reviewId, runId } from '../contract/ids';
 import { CONTACT_STATUSES, type Annotation, type BackupSkipped } from '../contract/annotations';
+import { TRACKED_FIELDS, type PlaceChange } from '../contract/changes';
 import type { AreaShape, LatLon, Place, PlaceFields, PlacePatch, Review, ReviewDraft, SearchStamp } from '../contract/model';
 import type { BackupContent, BackupReader } from '../contract/ports';
 import type { CommandError } from '../contract/protocol';
@@ -38,7 +43,9 @@ export class BackupError extends Error implements CommandError {
   readonly code: CommandError['code'] = 'invalid';
 }
 
-export function backupText(places: readonly Place[], reviews: readonly Review[], now: number, annotations: readonly Annotation[] = []): string {
+export function backupText(
+  places: readonly Place[], reviews: readonly Review[], now: number, annotations: readonly Annotation[] = [], changes: readonly PlaceChange[] = [],
+): string {
   const header = {
     format: BACKUP_FORMAT,
     formatVersion: BACKUP_FORMAT_VERSION,
@@ -46,12 +53,14 @@ export function backupText(places: readonly Place[], reviews: readonly Review[],
     places: places.length,
     reviews: reviews.length,
     annotations: annotations.length,
+    ...(changes.length > 0 ? { changes: changes.length } : {}),
   };
   const lines = [
     JSON.stringify(header),
     ...places.map(({ epoch: _epoch, ...place }) => JSON.stringify({ type: 'place', place })),
     ...reviews.map(({ epoch: _epoch, ...review }) => JSON.stringify({ type: 'review', review })),
     ...annotations.map((annotation) => JSON.stringify({ type: 'annotation', annotation })),
+    ...changes.map((change) => JSON.stringify({ type: 'change', change })),
   ];
   return `${lines.join('\n')}\n`;
 }
@@ -210,16 +219,44 @@ export const parseAnnotation: Parser<Annotation> = (v) => {
   return { ...a, note: a.note.trim() };
 };
 
+const historyText: Parser<string> = (v) => {
+  const t = str(v).trim();
+  if (t === '') throw new ParseFail('empty value');
+  return t;
+};
+const historyNumber: Parser<number> = (v) => {
+  const n = num(v);
+  if (n < 0) throw new ParseFail('negative value');
+  return n;
+};
+
+/** A history row whose values have the type of their field. An empty value is not a change. */
+export const parseChange: Parser<PlaceChange> = (v) => {
+  const head = object({ placeKey: branded(parsePlaceKey), at: historyNumber, field: oneOf(...TRACKED_FIELDS) })(v);
+  if (!isRecord(v)) throw new ParseFail('expected object');
+  switch (head.field) {
+    case 'rating':
+    case 'reviewCount':
+      return { placeKey: head.placeKey, at: head.at, field: head.field, from: historyNumber(v['from']), to: historyNumber(v['to']) };
+    case 'title':
+    case 'phone':
+    case 'website':
+    case 'openStatus':
+      return { placeKey: head.placeKey, at: head.at, field: head.field, from: historyText(v['from']), to: historyText(v['to']) };
+  }
+};
+
 /** The fields each record of this version writes or reads. Any other field is a newer version's. */
 const KNOWN_FIELDS = {
-  header: new Set(['format', 'formatVersion', 'createdAt', 'places', 'reviews', 'annotations']),
-  line: new Set(['type', 'place', 'review', 'annotation']),
+  header: new Set(['format', 'formatVersion', 'createdAt', 'places', 'reviews', 'annotations', 'changes']),
+  line: new Set(['type', 'place', 'review', 'annotation', 'change']),
   place: new Set([
     ...Object.keys(FIELD_PARSERS), 'key', 'epoch', 'source', 'firstSeenAt', 'updatedAt', 'stamp', 'emailContacts', 'emailStatus',
     'emailCheckedAt', 'reviewsFetched', 'newestReviewId', 'reviewsGap',
   ]),
   review: new Set(['placeKey', 'reviewId', 'epoch', 'rating', 'text', 'language', 'publishedAt', 'editedAt', 'ownerReply', 'author', 'fetchedAt']),
   annotation: new Set(['placeKey', 'status', 'note', 'tags', 'editedAt']),
+  change: new Set(['placeKey', 'at', 'field', 'from', 'to']),
 } as const;
 
 /** Unknown rows and fields as they turn up, each field named once. */
@@ -244,6 +281,7 @@ type Line =
   | { type: 'place'; value: PlacePatch }
   | { type: 'review'; value: ReviewDraft }
   | { type: 'annotation'; value: Annotation }
+  | { type: 'change'; value: PlaceChange }
   | { type: 'unknown'; kind: string };
 
 const parseLine = (line: string, skipped: Skipped): Line => {
@@ -254,6 +292,12 @@ const parseLine = (line: string, skipped: Skipped): Line => {
     const value: Line = type === 'place'
       ? { type, value: parsePlacePatch(v[type]) }
       : type === 'review' ? { type, value: parseReviewDraft(v[type]) } : { type, value: parseAnnotation(v[type]) };
+    skipped.fieldsOf('line', v);
+    skipped.fieldsOf(type, v[type]);
+    return value;
+  }
+  if (type === 'change') {
+    const value: Line = { type, value: parseChange(v[type]) };
     skipped.fieldsOf('line', v);
     skipped.fieldsOf(type, v[type]);
     return value;
@@ -284,7 +328,8 @@ function parseHeader(line: string, skipped: Skipped): number {
   }
   let rows: number;
   try {
-    rows = int(v['places']) + int(v['reviews']) + (v['annotations'] === undefined ? 0 : int(v['annotations']));
+    rows = int(v['places']) + int(v['reviews']) + (v['annotations'] === undefined ? 0 : int(v['annotations']))
+      + (v['changes'] === undefined ? 0 : int(v['changes']));
   } catch {
     throw new BackupError('Damaged backup: missing row counts.');
   }
@@ -302,6 +347,7 @@ export const backupReader: BackupReader = {
     const places: PlacePatch[] = [];
     const reviews: ReviewDraft[] = [];
     const annotations: Annotation[] = [];
+    const changes: PlaceChange[] = [];
     let rejected = 0;
     for (const line of lines.slice(first + 1)) {
       if (line.trim() === '') continue;
@@ -317,6 +363,9 @@ export const backupReader: BackupReader = {
           case 'annotation':
             annotations.push(parsed.value);
             break;
+          case 'change':
+            changes.push(parsed.value);
+            break;
           case 'unknown':
             skipped.kind(parsed.kind);
             break;
@@ -326,6 +375,6 @@ export const backupReader: BackupReader = {
         rejected += 1;
       }
     }
-    return { declaredRows, places, reviews, annotations, rejected, skipped: skipped.value() };
+    return { declaredRows, places, reviews, annotations, changes, rejected, skipped: skipped.value() };
   },
 };

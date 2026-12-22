@@ -8,3 +8,4 @@ export * from './area-export';
 export * from './insights';
 export * from './annotations';
 export * from './plans';
+export * from './changes';
