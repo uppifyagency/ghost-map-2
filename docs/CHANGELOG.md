@@ -14,6 +14,7 @@
 - An optional **Automatic backup**, daily or weekly. Backups and **Clean up** protect notes, statuses and tags, and a restore names anything a newer version wrote that it cannot read.
 - **Save search** keeps an area or a Maps view for later. A search started during another one waits in a queue. **CSV columns** chooses what the places CSV contains.
 - The panel refreshes several times faster on large libraries.
+- Businesses in the library have a contact status, a note and tags, on one or on several at once, with filters and new columns at the end of the places CSV.
 
 ## 0.2.0
 

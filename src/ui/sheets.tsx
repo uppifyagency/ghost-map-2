@@ -14,6 +14,7 @@ import { DELETE_WORD, IMPORT_ACCEPT, checkArea, checkReviews, checkView, parseKe
 import { Icon, type IconName } from './icons';
 import type { Sheet } from './state';
 import { truthFor } from './truth';
+import { noteDrafts } from './annotations';
 import { Button, SheetShell, saveFile } from './widgets';
 
 export type Drafts = {
@@ -892,6 +893,7 @@ function DeleteSheet() {
           onClick={() =>
             void p.send(resetSettings ? { type: 'factory-reset' } : { type: 'delete-all' }, 'delete').then((r) => {
               if (!r.ok) return;
+              noteDrafts().clearAll();
               p.notify({ text: (lang) => translator(lang)(resetSettings ? 'All data deleted and settings reset.' : 'All data deleted.'), tone: 'ok' });
               p.close();
             })

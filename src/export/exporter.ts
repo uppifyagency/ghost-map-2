@@ -7,7 +7,7 @@ import type { ExportCounts, ExportFile, ExportFormat } from '../contract/protoco
 import { contactsFor } from '../email/contacts';
 import { backupText } from './backup';
 import { csvDocument, escapeCsv, isoOrEmpty, phoneCell, excelText } from './cells';
-import { chosenColumns, cidOf, placesCsvRows } from './places-csv';
+import { chosenColumns, cidOf, placesCsvRows, type AnnotationOf } from './places-csv';
 import { selection } from './selection';
 
 const collect = async <T>(items: AsyncIterable<T>): Promise<T[]> => {
@@ -28,12 +28,12 @@ const split = (places: readonly Place[]): Split => {
   return { included, outOfRadius: places.length - included.length };
 };
 
-function placesCsv(places: readonly Place[], now: number, chosen: readonly string[] | undefined): ExportFile {
+function placesCsv(places: readonly Place[], annotationOf: AnnotationOf, now: number, chosen: readonly string[] | undefined): ExportFile {
   const { included, outOfRadius } = split(places);
   const columns = chosenColumns(chosen);
   const text = csvDocument(
     columns.map((c) => c.header),
-    placesCsvRows(included, columns),
+    placesCsvRows(included, columns, annotationOf),
   );
   return { fileName: `ghost_map_export_${now}.csv`, mime: CSV_MIME, text, rows: included.length, outOfRadius };
 }
@@ -54,13 +54,14 @@ function emailsMd(places: readonly Place[], now: number): ExportFile {
   };
 }
 
-function placesJson(places: readonly Place[], now: number): ExportFile {
+function placesJson(places: readonly Place[], annotationOf: AnnotationOf, now: number): ExportFile {
   const { included, outOfRadius } = split(places);
   const rows = included.map((p) => {
     const emails = selection.emailsOf(p);
     const pec = selection.pecOf(p);
     const sources = new Map(p.emailContacts?.map((c) => [c.address, c.sourceUrl]));
-    return { ...p, emails, pec, emailContacts: contactsFor(emails, pec, sources) };
+    const a = annotationOf(p.key);
+    return { ...p, emails, pec, emailContacts: contactsFor(emails, pec, sources), contactStatus: a?.status ?? null, note: a?.note ?? '', tags: a?.tags ?? [] };
   });
   const text = JSON.stringify({ exportedAt: new Date(now).toISOString(), count: rows.length, outOfRadius, places: rows }, null, 2);
   return { fileName: `ghost_map_export_${now}.json`, mime: 'application/json', text, rows: rows.length, outOfRadius };
@@ -186,17 +187,24 @@ function count({ places, reviewsByPlace, annotations = 0 }: CountSource): Export
   };
 }
 
+async function annotationsBy(source: ExportSource): Promise<AnnotationOf> {
+  if (!source.annotations) return () => undefined;
+  const byKey = new Map<PlaceKey, Annotation>();
+  for await (const a of source.annotations()) byKey.set(a.placeKey, a);
+  return (key) => byKey.get(key);
+}
+
 export const exporter: Exporter = {
   count,
   async run({ format, source, now, columns }: { readonly format: ExportFormat; readonly source: ExportSource; readonly now: number; readonly columns?: readonly string[] }) {
     const places = await collect(source.places());
     switch (format) {
       case 'places-csv':
-        return placesCsv(places, now, columns);
+        return placesCsv(places, await annotationsBy(source), now, columns);
       case 'emails-md':
         return emailsMd(places, now);
       case 'places-json':
-        return placesJson(places, now);
+        return placesJson(places, await annotationsBy(source), now);
       case 'failed-csv':
         return failedCsv(places, now);
       case 'reviews-csv':

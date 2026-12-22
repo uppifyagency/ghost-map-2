@@ -24,6 +24,7 @@ import type { Clock, Engine } from './engine';
 import { LedgerRefusal, type Ledger } from './ledger';
 import { planner, validateConfig } from './plan';
 import { reviewInsights } from './review-insights';
+import { tagsInUse } from './annotations';
 import { exportColumns, planCommands, readPlans } from './plans';
 import { buildSnapshot, type StorageEstimate } from './snapshot';
 
@@ -140,7 +141,7 @@ export class Commands {
         const current = Math.min(page, Math.max(0, Math.ceil(rows.length / LIBRARY_PAGE_SIZE) - 1));
         const start = current * LIBRARY_PAGE_SIZE;
         return {
-          history, total: rows.length, page: current, preview,
+          history, total: rows.length, page: current, preview, tags: tagsInUse(annotations.values()),
           points: places.map(({ key, title, latitude, longitude }, i) => ({
             key, title, latitude, longitude, page: Math.floor(i / LIBRARY_PAGE_SIZE),
           })),
@@ -162,12 +163,13 @@ export class Commands {
             source: { places: () => ledger.places(), reviews: () => ledger.reviews(), annotations: () => ledger.annotations() },
           });
         }
-        const { rows, reviews } = await ledger.libraryRows(filter.area, libraryMatches(filter), format === 'reviews-csv' || format === 'reviews-jsonl');
+        const { rows, reviews, annotations } = await ledger.libraryRows(filter.area, libraryMatches(filter), format === 'reviews-csv' || format === 'reviews-jsonl');
         return deps.exporter.run({
           format, now: clock.now(), ...columns,
           source: {
             async *places() { for (const row of rows) yield row.place; },
             async *reviews() { yield* reviews; },
+            async *annotations() { yield* annotations.values(); },
           },
         });
       },

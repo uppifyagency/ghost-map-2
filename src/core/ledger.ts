@@ -666,7 +666,7 @@ export class Ledger {
   }
 
   /** History, matching places and optional review bodies all come from one revision. */
-  libraryRows(area: RunId | null, matches: (p: Place) => boolean, withReviews: boolean) {
+  libraryRows(area: RunId | null, matches: (p: Place, a: Annotation | undefined) => boolean, withReviews: boolean) {
     return this.run(['runs', 'places', 'observations', 'reviews', 'annotations'], 'readonly', async (tx) => {
       const runs = await req<RunRow[]>(tx.store('runs').getAll());
       const history = runs.filter(r => r.config.kind === 'area')
@@ -683,15 +683,15 @@ export class Ledger {
         }
         candidates = await observedPlaces(tx, area, run.config.shape);
       }
-      const rows = candidates.filter(row => matches(row.place));
+      const annotations = new Map<PlaceKey, Annotation>();
+      for (const a of await req<Annotation[]>(tx.store('annotations').getAll())) if (!isBlank(a)) annotations.set(a.placeKey, a);
+      const rows = candidates.filter(row => matches(row.place, annotations.get(row.place.key)));
       const reviews: Review[] = [];
       if (withReviews) {
         const index = tx.store('reviews').index('byPlace');
         const groups = await Promise.all(rows.map(({ place }) => req<Review[]>(index.getAll(place.key))));
         for (const group of groups) for (const review of group) reviews.push(review);
       }
-      const annotations = new Map<PlaceKey, Annotation>();
-      for (const a of await req<Annotation[]>(tx.store('annotations').getAll())) if (!isBlank(a)) annotations.set(a.placeKey, a);
       return { history, rows, reviews, annotations };
     });
   }

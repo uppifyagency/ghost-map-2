@@ -18,7 +18,7 @@ export interface Selection {
 export type ExportSource = {
   places(): AsyncIterable<Place>;
   reviews(): AsyncIterable<Review>;
-  /** Hand-written rows. Only the backup reads them. */
+  /** Hand-written rows. The backup carries them all; the places CSV and JSON add them to each place. */
   annotations?(): AsyncIterable<Annotation>;
 };
 

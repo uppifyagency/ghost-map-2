@@ -354,6 +354,8 @@ const patterns: readonly [RegExp, string][] = [
   [/^no run .+$/, 'Attività non trovata.'],
   [/^cannot .* a .* run$/, 'Lo stato dell’attività è cambiato. Controlla il pannello e riprova.'],
   [/^The answer is too large for one message .*$/, 'La risposta è troppo grande per un solo messaggio. Salva i file grandi dal pannello.'],
+  [/^A business can have up to (\d+) tags\.$/, 'Un’attività può avere al massimo $1 etichette.'],
+  [/^a tag holds up to (\d+) characters$/, 'Un’etichetta può avere al massimo $1 caratteri.'],
 ];
 
 export function errorText(message: string, language: UiLanguage): string {

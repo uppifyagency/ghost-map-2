@@ -33,6 +33,10 @@ Use only sources you are allowed to access and reuse. Review the [privacy notice
 
 Open **Library → Browse library**. For businesses with websites but no exportable email, select **Website** and **No export email**. Narrow by source, **Phone** or **Downloaded reviews**. In **Search saved places** all words must match, even across fields such as business name and city. **Reset** clears all filters.
 
+### Contacts
+
+Open a business to set its **Contact status**, add **Tags** and write a **Note**. A note you have not saved stays as a draft and the row says so. To change several businesses at once, tick them or use **Select all in this filter**, then set a status or add and remove a tag. A business that leaves the filter is unselected. Filter by status or tag: the list, the map, the counts and filtered exports all follow. Places CSV ends with **Contact Status**, **Note** and **Tags**. If you chose your CSV columns before, turn them on under **Export → CSV columns**.
+
 **Area search history** selects businesses observed in a particular search. You see current details with the observation time and that search’s boundaries. **Not tracked** means the membership list is unavailable. **All saved places** removes the area selection while keeping the other filters.
 
 **Show map** plots all matching pages on a local coordinate grid without downloading street maps. Drag or use arrow keys, zoom with + or − and use **Fit all** to reset the view. Open a numbered group or **without coordinates** to inspect its list. Select a business to open its table row, or use **Show table**.

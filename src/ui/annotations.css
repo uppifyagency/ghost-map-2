@@ -1,0 +1,21 @@
+/* Contact status, note and tags in the library. Built from the panel's own tokens. */
+.bulk-bar { display: grid; gap: var(--s2); padding: var(--s3); background: var(--surface); border-radius: var(--r-inner); }
+.pick-box { width: 18px; height: 18px; margin: 0 6px 0 0; vertical-align: middle; accent-color: var(--accent); }
+.row-marks { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
+.contact-status, .tag-chip, .row-note, .row-draft { font-size: var(--fs-caption); line-height: 1.4; padding: 0 6px; border-radius: 999px; overflow-wrap: anywhere; }
+.contact-status { font-weight: 650; background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent-ink); }
+.contact-status.s-customer { background: color-mix(in srgb, var(--ok) 16%, transparent); }
+.contact-status.s-not-interested { background: color-mix(in srgb, var(--text-3) 18%, transparent); color: var(--text-2); }
+.tag-chip { background: color-mix(in srgb, var(--text-3) 14%, transparent); color: var(--text-2); }
+.row-note { color: var(--text-3); border: 1px solid var(--hairline); }
+.row-draft { color: var(--danger); border: 1px solid currentColor; }
+.contact-editor { display: grid; gap: var(--s3); padding-bottom: var(--s2); margin-bottom: var(--s2); border-bottom: 1px solid var(--hairline); }
+.contact-editor > label { display: grid; gap: 4px; }
+.contact-editor textarea { width: 100%; box-sizing: border-box; }
+.tag-list { list-style: none; margin: 4px 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px; }
+.tag-list .tag-chip { display: inline-flex; align-items: center; gap: 2px; font-size: 13px; padding: 2px 4px 2px 8px; }
+.tag-list .tag-chip button { min-width: 28px; min-height: 28px; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; border-radius: 50%; }
+.tag-list .tag-chip button:hover { background: color-mix(in srgb, var(--text-3) 20%, transparent); }
+.contact-editor .btn, .bulk-bar .btn { flex: none; }
+.library td .contact-editor .btn { padding: 0 14px; font: 500 var(--fs-body)/1.2 var(--font); text-align: center; }
+.contact-editor .help { margin: 2px 0 4px; }

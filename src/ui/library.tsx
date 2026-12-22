@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { LIBRARY_PAGE_SIZE, type EmailContact, type EmailStatus, type ExportFormat, type LibraryFilter, type LibraryPage, type LibraryRow, type PlaceKey, type ExportMeta, type UiLanguage } from '../contract';
+import { BulkBar, ContactEditor, ContactFilters, PickBox, RowMarks, usePicker } from './annotations';
 import { usePanel } from './context';
 import { PlaceMap } from './place-map';
 import { formatFor, useFormat } from './format';
@@ -8,7 +9,7 @@ import { ReviewInsightsPanel } from './review-insights';
 import { Button, SheetShell, saveFile } from './widgets';
 
 const flags: readonly ('phone' | 'website' | 'reviews')[] = ['phone', 'website', 'reviews'];
-const defaults: LibraryFilter = { area: null, query: '', source: 'all', email: 'all', website: false, phone: false, reviews: false };
+const defaults: LibraryFilter = { area: null, query: '', source: 'all', email: 'all', website: false, phone: false, reviews: false, contact: 'all', tag: '' };
 
 const kinds: Record<EmailContact['kind'], Message | 'PEC'> = {
   generic: 'Generic', likely_personal: 'Likely personal', pec: 'PEC', uncertain: 'Uncertain',
@@ -68,7 +69,7 @@ function Details({ row }: { readonly row: LibraryRow }) {
     [tr('Hours'), p.openingHours], [tr('Coordinates'), coordinates(p.latitude, p.longitude)],
     [tr('First seen'), date(p.firstSeenAt)], [tr('Observed in search'), observedAt === null ? null : date(observedAt)], [tr('Updated'), date(p.updatedAt)],
   ];
-  return <div class="lib-details"><Contacts row={row} /><dl>{fields.map(([label, value]) => value
+  return <div class="lib-details"><ContactEditor row={row} /><Contacts row={row} /><dl>{fields.map(([label, value]) => value
     ? <div key={label}><dt>{label}</dt><dd>{value}</dd></div> : null)}</dl>
     {p.reviewsFetched > 0 && <ReviewInsightsPanel scope={{ tag: 'place', placeKey: p.key }} />}</div>;
 }
@@ -86,6 +87,7 @@ export function LibrarySheet({ formats, feedback }: {
   const [page, setPage] = useState(0);
   const [selected, setSelected] = useState<PlaceKey | null>(null);
   const [data, setData] = useState<LibraryPage | null>(null);
+  const picker = usePicker(data);
   const [history, setHistory] = useState<LibraryPage['history']>([]);
   const refresh = useRef<() => void>(() => undefined);
   const [error, setError] = useState('');
@@ -199,6 +201,7 @@ export function LibrarySheet({ formats, feedback }: {
             {field === 'phone' ? tr('Phone') : field === 'website' ? tr('Website') : tr('Downloaded reviews')}</label>)}
         <Button label={tr('Reset')} kind="link" onClick={() => reset(defaults)} />
       </div>
+      <ContactFilters filter={filter} tags={data?.tags ?? []} onChange={reset} />
       {!data ? <p role="status">{error ? errorText(error, language) : tr('Loading places…')}</p> : <>
         <div class="lib-preview">
           <b>{plural(data.total, 'match', 'matches')} · {count(exportable)} {it ? exportable === 1 ? 'esportabile' : 'esportabili' : 'exportable'}</b>
@@ -223,6 +226,7 @@ export function LibrarySheet({ formats, feedback }: {
             setMap(!map);
           }} />
         </div>
+        {data.total > 0 && <BulkBar picker={picker} data={data} />}
         {data.total === 0 ? <p role="status">{tr('No places match these filters.')}</p> : map ?
           <PlaceMap places={data.points} onSelect={key => {
             const point = data.points.find(pt => pt.key === key);
@@ -241,9 +245,9 @@ export function LibrarySheet({ formats, feedback }: {
               const place = row.place;
               const open = selected === place.key;
               return <tbody key={place.key}>
-                <tr><td><button type="button" ref={open ? detail : null} aria-expanded={open} onClick={() => setSelected(open ? null : place.key)}>
+                <tr><td><PickBox picker={picker} row={row} /><button type="button" ref={open ? detail : null} aria-expanded={open} onClick={() => setSelected(open ? null : place.key)}>
                   {place.title || place.websiteDomain || place.key}</button>
-                  {!row.included && <small>{tr('Outside area')}</small>}</td>
+                  <RowMarks row={row} />{!row.included && <small>{tr('Outside area')}</small>}</td>
                   <td>{place.city || tr('N/A')}</td><td>{count(place.emails?.length ?? 0)}</td></tr>
                 {open && <tr><td colSpan={3}><Details row={row} /></td></tr>}
               </tbody>;

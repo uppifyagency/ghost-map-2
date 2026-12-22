@@ -12,6 +12,7 @@ import {
   type AreaConfig,
   type Command,
   type InsightScope,
+  type LibraryFilter,
   type Envelope,
   type Epoch,
   type ExportFormat,
@@ -76,10 +77,25 @@ const settingsFields = object({
   reviews: object({ perPlace: num, collectAuthorName: bool }),
 });
 
-const libraryFilter = object({
+const filterFields = object({
   area: nullable(id), query: str, source: oneOf('all', 'maps', 'import'),
   email: oneOf('all', 'with', 'without'), phone: bool, website: bool, reviews: bool,
 });
+const filterTag: Parser<string> = (v) => {
+  const s = str(v);
+  return s.trim().length > ANNOTATION_LIMITS.tagChars ? fail(`a tag holds up to ${ANNOTATION_LIMITS.tagChars} characters`) : s;
+};
+/** `contact` and `tag` came later: a sender that leaves them out filters on neither. */
+const libraryFilter: Parser<LibraryFilter> = (v) => {
+  const fields = filterFields(v);
+  if (!isRecord(v)) return fields;
+  const { contact, tag } = v;
+  return {
+    ...fields,
+    ...(contact === undefined ? {} : { contact: oneOf('all', 'none', ...CONTACT_STATUSES)(contact) }),
+    ...(tag === undefined ? {} : { tag: filterTag(tag) }),
+  };
+};
 const insightScope: Parser<InsightScope> = (v) => {
   if (!isRecord(v)) return fail('expected a scope');
   if (v['tag'] === 'library') return { tag: 'library', filter: libraryFilter(v['filter']) };

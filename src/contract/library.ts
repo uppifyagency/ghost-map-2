@@ -1,4 +1,4 @@
-import type { Annotation } from './annotations';
+import type { Annotation, ContactStatus } from './annotations';
 import type { RunId } from './ids';
 import type { Place, Run } from './model';
 import type { ExportCounts } from './protocol';
@@ -12,6 +12,10 @@ export type LibraryFilter = {
   readonly phone: boolean;
   readonly website: boolean;
   readonly reviews: boolean;
+  /** Contact status: `none` keeps businesses without one. Absent means `all`. */
+  readonly contact?: 'all' | 'none' | ContactStatus;
+  /** One tag, case ignored. Absent or empty means any. */
+  readonly tag?: string;
 };
 
 export type LibraryRow = {
@@ -32,4 +36,6 @@ export type LibraryPage = {
   readonly rows: readonly LibraryRow[];
   /** Counts over the entire filtered result, independent of pagination. */
   readonly preview: Omit<ExportCounts, 'backup-jsonl'>;
+  /** Every tag in use in the archive, once each whatever the case, sorted. Absent from an older worker. */
+  readonly tags?: readonly string[];
 };
