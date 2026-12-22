@@ -2,6 +2,7 @@
 //
 // The panel holds no state of its own beyond unsaved form drafts. It sends a
 // Command, and it redraws from a Snapshot every time the worker says "changed".
+import type { Annotation, AnnotationEdit, AutoBackup, AutoBackupEvery, BackupSkipped } from './annotations';
 import type { Epoch, PlaceKey, RunId } from './ids';
 import type { InsightScope, ReviewInsights } from './insights';
 import type { LibraryFilter, LibraryPage } from './library';
@@ -33,7 +34,25 @@ export type Command =
   | { readonly type: 'review-insights'; readonly scope: InsightScope }
   | { readonly type: 'restore-backup'; readonly fileName: string; readonly text: string }
   | { readonly type: 'save-settings'; readonly settings: Settings }
-  | { readonly type: 'cleanup'; readonly olderThanDays: number; readonly onlyWithEmail: boolean }
+  /**
+   * Removes old places. Places with hand-written data stay unless `keepAnnotated` is false.
+   * Absent means true, so a sender that does not know about hand-written data never removes it.
+   */
+  | { readonly type: 'cleanup'; readonly olderThanDays: number; readonly onlyWithEmail: boolean; readonly keepAnnotated?: boolean }
+  /** What `cleanup` with the same choices would remove, without removing anything. */
+  | { readonly type: 'cleanup-preview'; readonly olderThanDays: number; readonly onlyWithEmail: boolean }
+  /** The hand-written rows of these places. A place without one is left out. */
+  | { readonly type: 'annotations'; readonly placeKeys: readonly PlaceKey[] }
+  /** Changes the hand-written rows of saved places, in one transaction. */
+  | { readonly type: 'annotate'; readonly placeKeys: readonly PlaceKey[]; readonly edit: AnnotationEdit }
+  | { readonly type: 'auto-backup'; readonly every: AutoBackupEvery }
+  /**
+   * Asked by an open panel. A token when an automatic backup is due and no other panel is saving one;
+   * the panel then saves the backup and reports with `auto-backup-done`.
+   */
+  | { readonly type: 'auto-backup-claim' }
+  /** `saved` is false when the backup could not be made or saved: it does not count, and stays due. */
+  | { readonly type: 'auto-backup-done'; readonly token: string; readonly saved: boolean }
   | { readonly type: 'delete-all' }
   | { readonly type: 'factory-reset' }
   /** From the content script while a manual run is on. Stamped with the epoch the page was told. */
@@ -91,10 +110,21 @@ export type CommandResult = {
   'import-websites': { added: number; duplicates: number; rejected: number };
   export: ExportFile;
   'review-insights': ReviewInsights;
-  /** `missingRows`: rows the header declares that the file did not hold whole. */
-  'restore-backup': { runId: RunId; declaredRows: number; missingRows: number };
+  /**
+   * `missingRows`: rows the header declares that the file did not hold whole.
+   * `skipped`: rows and fields of a newer version that this one does not know. Absent before 0.3.
+   */
+  'restore-backup': { runId: RunId; declaredRows: number; missingRows: number; skipped?: BackupSkipped };
   'save-settings': { settings: Settings };
-  cleanup: { removed: number };
+  /** `kept`: places that matched but stayed for their hand-written data. Absent before 0.3. */
+  cleanup: { removed: number; kept?: number };
+  /** `places`: what cleanup would remove keeping hand-written data. `annotated`: matching places with some. */
+  'cleanup-preview': { places: number; annotated: number };
+  annotations: { annotations: readonly Annotation[] };
+  annotate: { updated: number };
+  'auto-backup': AutoBackup;
+  'auto-backup-claim': { token: string | null };
+  'auto-backup-done': AutoBackup;
   'delete-all': { epoch: Epoch };
   'factory-reset': { epoch: Epoch };
   sightings: { accepted: number };
@@ -182,6 +212,8 @@ export type Totals = {
    * Always set by the worker; optional only so older snapshots still type-check.
    */
   readonly exportRows?: ExportCounts;
+  /** Places with a status, a note or a tag. Absent before 0.3. */
+  readonly annotated?: number;
 };
 
 /** Rows of each export format. */
@@ -197,6 +229,8 @@ export type Snapshot = {
   readonly activity: readonly Activity[];
   readonly settings: Settings;
   readonly storage: { readonly usedBytes: number; readonly quotaBytes: number };
+  /** Absent before 0.3. */
+  readonly autoBackup?: AutoBackup;
   readonly failures: readonly { readonly placeKey: PlaceKey; readonly title: string; readonly website: string | null; readonly phone: string | null; readonly outcome: Outcome; readonly retryable: boolean }[];
 };
 

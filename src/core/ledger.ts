@@ -4,6 +4,21 @@ import { outsideShape } from '../export/selection';
 import type { Cooldown } from './gate';
 import { sameSite, siteDomain } from './site-identity';
 import {
+  AUTO_BACKUP_KEY,
+  CLAIM_MS,
+  applyEdit,
+  autoBackupView,
+  initialAutoBackup,
+  isBlank,
+  isEmptyMark,
+  markText,
+  mayClaim,
+  restoredWins,
+  type ArchiveMark,
+  type AutoBackupRow,
+} from './annotations';
+import {
+  ANNOTATION_LIMITS,
   DEFAULT_MAPS_LOCALE,
   DEFAULT_SETTINGS,
   BLOCKED_OUTCOMES,
@@ -11,6 +26,10 @@ import {
   life as toLife,
   type Activity,
   type ActivityDraft,
+  type Annotation,
+  type AnnotationEdit,
+  type AutoBackup,
+  type AutoBackupEvery,
   type AreaResults,
   type AreaShape,
   type CommandError,
@@ -66,14 +85,15 @@ type SettingsRow = { readonly k: 'settings'; readonly value: StoredSettings };
 
 /** Places whose reviews one read transaction holds: at most 500 reviews each. */
 const REVIEW_READ_PLACES = 20;
-const STORES = ['meta', 'runs', 'jobs', 'places', 'reviews', 'activity', 'settings', 'observations'] as const;
+const STORES = ['meta', 'runs', 'jobs', 'places', 'reviews', 'activity', 'settings', 'observations', 'annotations', 'changes'] as const;
 type StoreName = (typeof STORES)[number];
 
 /**
  * 1: first release. 2: area configs and search stamps carry a `shape` instead of a flat `center` and `radiusKm`.
  * 3: every place a cell of an area run hands in is observed for that run, known places included.
+ * 4: hand-written data in `annotations`, one row per place key; `changes`, empty, for the history of a place.
  */
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 
 /** One place seen by one area run, once. A place found again by the same run keeps its first time. */
 type ObservationRow = { readonly runId: RunId; readonly placeKey: PlaceKey; readonly observedAt: number };
@@ -221,6 +241,9 @@ export function mergePlace(existing: Place | null, patch: PlacePatch, epoch: Epo
   const emailStatus = result?.status ?? (switched ? 'none' : existing?.emailStatus) ?? 'none';
   const emailCheckedAt = result !== null ? result.at : switched ? null : (existing?.emailCheckedAt ?? null);
   if (result !== null) changed = true;
+  // A restored place whose backup stopped above a gap keeps the gap, so the next download fills it.
+  const reviewsGap = existing?.reviewsGap === true || patch.reviewsGap === true;
+  if (existing !== null && reviewsGap && existing.reviewsGap !== true) changed = true;
 
   const place: Place = {
     ...fields,
@@ -235,7 +258,7 @@ export function mergePlace(existing: Place | null, patch: PlacePatch, epoch: Epo
     emailCheckedAt,
     reviewsFetched: existing?.reviewsFetched ?? 0,
     newestReviewId: existing?.newestReviewId ?? null,
-    ...(existing?.reviewsGap ? { reviewsGap: true } : {}),
+    ...(reviewsGap ? { reviewsGap: true } : {}),
   };
   return { place, changed, created: existing === null, newEmails: emails.added };
 }
@@ -335,6 +358,11 @@ export type SnapshotRows = {
   readonly settings: Settings;
   /** The open circuit of Google, kept across worker lives, or null. */
   readonly mapsCooldown: Cooldown | null;
+  /** Places with a status, a note or a tag. */
+  readonly annotated: number;
+  /** Hand-written rows, cleared ones included: the rows a backup carries. */
+  readonly annotationRows: number;
+  readonly autoBackup: AutoBackup;
 };
 
 const CREATING_KINDS: ReadonlySet<JobKind> = new Set<JobKind>(['cell', 'restore-batch']);
@@ -376,6 +404,16 @@ function createStores(db: IDBDatabase): void {
   db.createObjectStore('reviews', { keyPath: ['placeKey', 'reviewId'] }).createIndex('byPlace', 'placeKey');
   db.createObjectStore('activity', { autoIncrement: true });
   db.createObjectStore('settings', { keyPath: 'k' });
+}
+
+/**
+ * `annotations` is keyed by place key: one row per business, read without the place row.
+ * `changes` is keyed by [place key, time, field], so one place's changes are one key range, oldest first.
+ * Both start empty: version 3 rows are not touched.
+ */
+function createHandWritten(db: IDBDatabase): void {
+  db.createObjectStore('annotations', { keyPath: 'placeKey' });
+  db.createObjectStore('changes', { keyPath: ['placeKey', 'at', 'field'] });
 }
 
 function createObservations(db: IDBDatabase): void {
@@ -453,6 +491,7 @@ export class Ledger {
       const db = request.result;
       if (event.oldVersion < 1) createStores(db);
       if (event.oldVersion < 3) createObservations(db);
+      if (event.oldVersion < 4) createHandWritten(db);
       const tx = request.transaction;
       if (event.oldVersion < 2 && event.oldVersion >= 1 && tx !== null) migrateToShapes(tx);
     };
@@ -573,7 +612,11 @@ export class Ledger {
     }
   }
 
-  private async *chunks<T>(store: 'places' | 'reviews'): AsyncIterable<T> {
+  async *annotations(): AsyncIterable<Annotation> {
+    yield* this.chunks<Annotation>('annotations');
+  }
+
+  private async *chunks<T>(store: 'places' | 'reviews' | 'annotations'): AsyncIterable<T> {
     let after: IDBValidKey | null = null;
     for (;;) {
       const from: IDBValidKey | null = after;
@@ -608,13 +651,16 @@ export class Ledger {
       });
       const reviewCount = [...reviewsByPlace.values()].reduce((a, b) => a + b, 0);
       const mapsCooldown = await readCooldown(tx, MAPS_HOST);
-      return { meta, runs, jobs, places, reviewsByPlace, reviewCount, activity, settings, mapsCooldown };
+      const notes = await req<Annotation[]>(tx.store('annotations').getAll());
+      const annotated = notes.filter((a) => !isBlank(a)).length;
+      const autoBackup = autoBackupView(await readAutoBackup(tx));
+      return { meta, runs, jobs, places, reviewsByPlace, reviewCount, activity, settings, mapsCooldown, annotated, annotationRows: notes.length, autoBackup };
     });
   }
 
   /** History, matching places and optional review bodies all come from one revision. */
   libraryRows(area: RunId | null, matches: (p: Place) => boolean, withReviews: boolean) {
-    return this.run(['runs', 'places', 'observations', 'reviews'], 'readonly', async (tx) => {
+    return this.run(['runs', 'places', 'observations', 'reviews', 'annotations'], 'readonly', async (tx) => {
       const runs = await req<RunRow[]>(tx.store('runs').getAll());
       const history = runs.filter(r => r.config.kind === 'area')
         .sort((a, b) => b.createdAt - a.createdAt)
@@ -637,7 +683,9 @@ export class Ledger {
         const groups = await Promise.all(rows.map(({ place }) => req<Review[]>(index.getAll(place.key))));
         for (const group of groups) for (const review of group) reviews.push(review);
       }
-      return { history, rows, reviews };
+      const annotations = new Map<PlaceKey, Annotation>();
+      for (const a of await req<Annotation[]>(tx.store('annotations').getAll())) if (!isBlank(a)) annotations.set(a.placeKey, a);
+      return { history, rows, reviews, annotations };
     });
   }
 
@@ -724,7 +772,7 @@ export class Ledger {
    * epoch, the lease and the run status. If any check fails nothing is written.
    */
   commit(c: CommitRequest): Promise<CommitResult> {
-    return this.mutate(['runs', 'jobs', 'places', 'reviews', 'activity', 'observations'], async (tx, meta) => {
+    return this.mutate(['runs', 'jobs', 'places', 'reviews', 'activity', 'observations', 'annotations'], async (tx, meta) => {
       if (meta.epoch !== c.epoch) return refused('epoch');
       const job = await req<JobRow | undefined>(tx.store('jobs').get(c.jobId));
       if (job === undefined || job.state.tag !== 'leased' || job.state.life !== c.life || job.lease !== c.lease) return refused('lease');
@@ -759,6 +807,7 @@ export class Ledger {
       }
       if (stamp !== null) await observe(tx, run.id, step.places, c.now);
       yielded += await saveReviews(tx, step.reviews, meta.epoch, c.now);
+      await restoreAnnotations(tx, step.annotations ?? []);
 
       for (const [i, input] of step.spawn.entries()) {
         await req(tx.store('jobs').add(newJob(jobId(`${job.id}.${seq}.${i}`), job.runId, meta.epoch, input, c.now)));
@@ -896,10 +945,11 @@ export class Ledger {
 
   /** "Delete all": rows, jobs, runs, reviews and activity go, and the epoch goes up, in one transaction. */
   clear(resetSettings: boolean): Promise<Epoch> {
-    return this.mutate(['runs', 'jobs', 'places', 'reviews', 'activity', 'settings', 'observations'], async (tx, meta) => {
-      const stores: StoreName[] = ['runs', 'jobs', 'places', 'reviews', 'activity', 'observations'];
+    return this.mutate(['runs', 'jobs', 'places', 'reviews', 'activity', 'settings', 'observations', 'annotations', 'changes'], async (tx, meta) => {
+      const stores: StoreName[] = ['runs', 'jobs', 'places', 'reviews', 'activity', 'observations', 'annotations', 'changes'];
       if (resetSettings) stores.push('settings');
       for (const s of stores) await req(tx.store(s).clear());
+      if (resetSettings) await req(tx.store('meta').delete(AUTO_BACKUP_KEY));
       const next = toEpoch(meta.epoch + 1);
       return { value: next, changed: true, epoch: next };
     });
@@ -956,20 +1006,107 @@ export class Ledger {
    * Removes places first seen before `cutoff`, with their reviews and observations, and empties
    * the restore jobs that are finished, so no copy of a removed row stays behind in them.
    */
-  cleanup(cutoff: number, onlyWithEmail: boolean): Promise<number> {
-    return this.mutate(['places', 'reviews', 'observations', 'jobs'], async (tx) => {
+  async cleanup(cutoff: number, onlyWithEmail: boolean): Promise<number> {
+    return (await this.cleanupPlaces(cutoff, onlyWithEmail, true)).removed;
+  }
+
+  /**
+   * Like `cleanup`. A matching place with hand-written data stays when `keepAnnotated`, and is counted
+   * in `kept`, absent when none stayed. A removed place takes its hand-written row and its changes with it.
+   */
+  cleanupPlaces(cutoff: number, onlyWithEmail: boolean, keepAnnotated: boolean): Promise<{ removed: number; kept?: number }> {
+    return this.mutate(['places', 'reviews', 'observations', 'jobs', 'annotations', 'changes'], async (tx) => {
       await emptyFinishedRestores(tx);
-      const places = await req<Place[]>(tx.store('places').getAll());
-      let removed = 0;
-      for (const p of places) {
-        if (p.firstSeenAt >= cutoff) continue;
-        if (onlyWithEmail && (p.emails === null || p.emails.length === 0)) continue;
+      const { remove, annotated } = await cleanupTargets(tx, cutoff, onlyWithEmail, keepAnnotated);
+      for (const p of remove) {
         await req(tx.store('places').delete(p.key));
         for (const k of await req(tx.store('reviews').index('byPlace').getAllKeys(p.key))) await req(tx.store('reviews').delete(k));
         for (const k of await req(tx.store('observations').index('byPlace').getAllKeys(p.key))) await req(tx.store('observations').delete(k));
-        removed++;
+        await req(tx.store('annotations').delete(p.key));
+        await req(tx.store('changes').delete(this.keyRange.bound([p.key], [p.key, []])));
       }
-      return { value: removed, changed: removed > 0 };
+      const kept = keepAnnotated ? annotated : 0;
+      return { value: kept > 0 ? { removed: remove.length, kept } : { removed: remove.length }, changed: remove.length > 0 };
+    });
+  }
+
+  /** What `cleanupPlaces` keeping hand-written data would remove, and how many matching places have some. */
+  cleanupPreview(cutoff: number, onlyWithEmail: boolean): Promise<{ places: number; annotated: number }> {
+    return this.run(['places', 'annotations'], 'readonly', async (tx) => {
+      const { remove, annotated } = await cleanupTargets(tx, cutoff, onlyWithEmail, true);
+      return { places: remove.length, annotated };
+    });
+  }
+
+  // ---- hand-written data ---------------------------------------------------
+
+  annotationsOf(keys: readonly PlaceKey[]): Promise<Annotation[]> {
+    return this.run(['annotations'], 'readonly', async (tx) => {
+      const rows = await Promise.all([...new Set(keys)].map((k) => req<Annotation | undefined>(tx.store('annotations').get(k))));
+      return rows.filter((a): a is Annotation => a !== undefined);
+    });
+  }
+
+  /** Applies one edit to the rows of saved places. Any unknown key refuses the whole edit. */
+  annotate(keys: readonly PlaceKey[], edit: AnnotationEdit, now: number): Promise<number> {
+    return this.mutate(['places', 'annotations'], async (tx) => {
+      const unique = [...new Set(keys)];
+      for (const k of unique) {
+        if ((await req(tx.store('places').count(k))) === 0) throw new LedgerRefusal({ code: 'not_found', message: `no saved place ${k}` });
+      }
+      let updated = 0;
+      for (const k of unique) {
+        const current = (await req<Annotation | undefined>(tx.store('annotations').get(k))) ?? null;
+        const next = applyEdit(k, current, edit, now);
+        if (next === null) continue;
+        if (next.tags.length > ANNOTATION_LIMITS.tags) {
+          throw new LedgerRefusal({ code: 'invalid', message: `A business can have up to ${ANNOTATION_LIMITS.tags} tags.` });
+        }
+        await req(tx.store('annotations').put(next));
+        updated++;
+      }
+      return { value: updated, changed: updated > 0 };
+    });
+  }
+
+  // ---- automatic backup ------------------------------------------------------
+
+  setAutoBackup(every: AutoBackupEvery): Promise<AutoBackup> {
+    return this.mutate(['meta'], async (tx) => {
+      const row = await readAutoBackup(tx);
+      const next: AutoBackupRow = { ...row, every, claim: every === 'off' ? null : row.claim };
+      await req(tx.store('meta').put(next));
+      return { value: autoBackupView(next), changed: true };
+    });
+  }
+
+  /**
+   * A token when an automatic backup is due: it is on, its period has passed, the archive holds
+   * something that changed since the last save that worked, and no other panel holds a live claim.
+   */
+  claimAutoBackup(token: string, now: number): Promise<string | null> {
+    return this.mutate(['meta', 'places', 'reviews', 'annotations'], async (tx) => {
+      const row = await readAutoBackup(tx);
+      if (!mayClaim(row, now)) return { value: null, changed: false };
+      const mark = await archiveMark(tx);
+      if (isEmptyMark(mark) || markText(mark) === row.lastMark) return { value: null, changed: false };
+      await req(tx.store('meta').put({ ...row, claim: { token, until: now + CLAIM_MS, mark: markText(mark) } }));
+      return { value: token, changed: false };
+    });
+  }
+
+  /** Ends a claim. Only a save that worked moves `lastAt`; any other token is refused. */
+  finishAutoBackup(token: string, saved: boolean, now: number): Promise<AutoBackup> {
+    return this.mutate(['meta'], async (tx) => {
+      const row = await readAutoBackup(tx);
+      if (row.claim === null || row.claim.token !== token) {
+        throw new LedgerRefusal({ code: 'conflict', message: 'This automatic backup is no longer the one in progress.' });
+      }
+      const next: AutoBackupRow = saved
+        ? { ...row, claim: null, lastAt: now, lastMark: row.claim.mark, failedAt: null }
+        : { ...row, claim: null, failedAt: now };
+      await req(tx.store('meta').put(next));
+      return { value: autoBackupView(next), changed: true };
     });
   }
 
@@ -987,7 +1124,7 @@ export class Ledger {
 async function emptyFinishedRestores(tx: Tx): Promise<void> {
   for (const tag of ['done', 'failed'] as const) {
     for (const job of await req<JobRow[]>(tx.store('jobs').index('byTag').getAll(tag))) {
-      if (job.input.kind !== 'restore-batch' || (job.input.places.length === 0 && job.input.reviews.length === 0)) continue;
+      if (job.input.kind !== 'restore-batch' || (job.input.places.length === 0 && job.input.reviews.length === 0 && !job.input.annotations?.length)) continue;
       await req(tx.store('jobs').put({ ...job, input: { kind: 'restore-batch', places: [], reviews: [] } }));
     }
   }
@@ -1000,6 +1137,52 @@ function visitsWwwNow(known: Place, patch: PlacePatch): patch is PlacePatch & { 
 }
 
 const initialMeta = (): MetaRow => ({ k: 'meta', epoch: toEpoch(0), life: 0, seq: 0 });
+
+async function readAutoBackup(tx: Tx): Promise<AutoBackupRow> {
+  return (await req<AutoBackupRow | undefined>(tx.store('meta').get(AUTO_BACKUP_KEY))) ?? initialAutoBackup();
+}
+
+async function archiveMark(tx: Tx): Promise<ArchiveMark> {
+  const [places, reviews, notes] = await Promise.all([
+    req<Place[]>(tx.store('places').getAll()),
+    req(tx.store('reviews').count()),
+    req<Annotation[]>(tx.store('annotations').getAll()),
+  ]);
+  return {
+    places: places.length,
+    reviews,
+    annotations: notes.length,
+    placeChange: places.reduce((m, p) => Math.max(m, p.updatedAt), 0),
+    edit: notes.reduce((m, a) => Math.max(m, a.editedAt), 0),
+  };
+}
+
+/** Places first seen before `cutoff` that cleanup removes, and how many matching ones have hand-written data. */
+async function cleanupTargets(tx: Tx, cutoff: number, onlyWithEmail: boolean, keepAnnotated: boolean): Promise<{ remove: Place[]; annotated: number }> {
+  const [places, notes] = await Promise.all([req<Place[]>(tx.store('places').getAll()), req<Annotation[]>(tx.store('annotations').getAll())]);
+  const written = new Set(notes.filter((a) => !isBlank(a)).map((a) => a.placeKey));
+  const remove: Place[] = [];
+  let annotated = 0;
+  for (const p of places) {
+    if (p.firstSeenAt >= cutoff) continue;
+    if (onlyWithEmail && (p.emails === null || p.emails.length === 0)) continue;
+    if (written.has(p.key)) {
+      annotated++;
+      if (keepAnnotated) continue;
+    }
+    remove.push(p);
+  }
+  return { remove, annotated };
+}
+
+/** Restored rows of saved places. A row replaces the one there only when it was edited later. */
+async function restoreAnnotations(tx: Tx, rows: readonly Annotation[]): Promise<void> {
+  for (const row of rows) {
+    if ((await req(tx.store('places').count(row.placeKey))) === 0) continue;
+    const current = (await req<Annotation | undefined>(tx.store('annotations').get(row.placeKey))) ?? null;
+    if (restoredWins(current, row)) await req(tx.store('annotations').put(row));
+  }
+}
 
 function readMeta(tx: Tx): Promise<MetaRow | undefined> {
   return req<MetaRow | undefined>(tx.store('meta').get('meta'));

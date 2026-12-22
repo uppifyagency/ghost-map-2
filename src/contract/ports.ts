@@ -1,4 +1,5 @@
 // Ports between the core and the export code, so each can be built and tested alone.
+import type { Annotation, BackupSkipped } from './annotations';
 import type { PlaceKey } from './ids';
 import type { Place, PlacePatch, Review, ReviewDraft } from './model';
 import type { ExportCounts, ExportFile, ExportFormat } from './protocol';
@@ -17,10 +18,17 @@ export interface Selection {
 export type ExportSource = {
   places(): AsyncIterable<Place>;
   reviews(): AsyncIterable<Review>;
+  /** Hand-written rows. Only the backup reads them. */
+  annotations?(): AsyncIterable<Annotation>;
 };
 
 /** What counting the exports needs: every place, and how many reviews each place key has. */
-export type CountSource = { readonly places: readonly Place[]; readonly reviewsByPlace: ReadonlyMap<PlaceKey, number> };
+export type CountSource = {
+  readonly places: readonly Place[];
+  readonly reviewsByPlace: ReadonlyMap<PlaceKey, number>;
+  /** Hand-written rows, cleared ones included: the backup carries them all. */
+  readonly annotations?: number;
+};
 
 export interface Exporter {
   run(req: { readonly format: ExportFormat; readonly source: ExportSource; readonly now: number }): Promise<ExportFile>;
@@ -34,6 +42,9 @@ export type BackupContent = {
   readonly reviews: readonly ReviewDraft[];
   /** Lines that were not a valid place or review. */
   readonly rejected: number;
+  /** Absent from a reader before 0.3. */
+  readonly annotations?: readonly Annotation[];
+  readonly skipped?: BackupSkipped;
 };
 
 export interface BackupReader {

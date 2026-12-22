@@ -3,6 +3,7 @@
 import {
   LIBRARY_PAGE_SIZE,
   placeKeyFromImport,
+  type Annotation,
   type BackupContent,
   type BackupReader,
   type Command,
@@ -62,6 +63,10 @@ export class Commands {
   constructor(deps: CommandDeps) {
     const { ledger, engine, clock } = deps;
     const storage: StorageEstimate = deps.storage ?? (async () => ({ usedBytes: 0, quotaBytes: 0 }));
+    const cutoff = (olderThanDays: number): number => {
+      if (!Number.isFinite(olderThanDays) || olderThanDays < 0) throw invalid('olderThanDays must be zero or more');
+      return clock.now() - olderThanDays * DAY_MS;
+    };
     this.table = {
       snapshot: () => buildSnapshot(ledger, deps.exporter, storage),
       'start-run': async (c) => {
@@ -121,7 +126,7 @@ export class Commands {
         return { added: r.added, duplicates: duplicates + r.duplicates, rejected };
       },
       library: async ({ filter, page }) => {
-        const { history, rows } = await ledger.libraryRows(filter.area, libraryMatches(filter), false);
+        const { history, rows, annotations } = await ledger.libraryRows(filter.area, libraryMatches(filter), false);
         const places = rows.map(r => r.place);
         const reviewsByPlace = new Map(places.map(p => [p.key, p.reviewsFetched]));
         const { 'backup-jsonl': _backup, ...preview } = deps.exporter.count({ places, reviewsByPlace });
@@ -132,15 +137,22 @@ export class Commands {
           points: places.map(({ key, title, latitude, longitude }, i) => ({
             key, title, latitude, longitude, page: Math.floor(i / LIBRARY_PAGE_SIZE),
           })),
-          rows: rows.slice(start, start + LIBRARY_PAGE_SIZE).map(({ place, observedAt }) => ({
-            observedAt, included: selection.includes(place),
-            place: { ...place, emails: selection.emailsOf(place), pec: selection.pecOf(place) },
-          })),
+          rows: rows.slice(start, start + LIBRARY_PAGE_SIZE).map(({ place, observedAt }) => {
+            const annotation = annotations.get(place.key);
+            return {
+              observedAt, included: selection.includes(place),
+              place: { ...place, emails: selection.emailsOf(place), pec: selection.pecOf(place) },
+              ...(annotation === undefined ? {} : { annotation }),
+            };
+          }),
         };
       },
       export: async ({ format, filter }) => {
         if (!filter || format === 'backup-jsonl') {
-          return deps.exporter.run({ format, source: { places: () => ledger.places(), reviews: () => ledger.reviews() }, now: clock.now() });
+          return deps.exporter.run({
+            format, now: clock.now(),
+            source: { places: () => ledger.places(), reviews: () => ledger.reviews(), annotations: () => ledger.annotations() },
+          });
         }
         const { rows, reviews } = await ledger.libraryRows(filter.area, libraryMatches(filter), format === 'reviews-csv' || format === 'reviews-jsonl');
         return deps.exporter.run({
@@ -158,21 +170,26 @@ export class Commands {
       },
       'restore-backup': async (c) => {
         const content = readBackup(deps.backup, c.text);
-        const missingRows = Math.max(0, content.declaredRows - content.places.length - content.reviews.length);
+        const annotations = content.annotations ?? [];
+        const missingRows = Math.max(0, content.declaredRows - content.places.length - content.reviews.length - annotations.length);
         const config = { kind: 'restore', fileName: c.fileName, declaredRows: content.declaredRows, missingRows } as const;
         const runId = await ledger.createRun(config, clock.now(), () => restoreBatches(content));
         void engine.tick();
-        return { runId, declaredRows: content.declaredRows, missingRows };
+        const skipped = content.skipped ?? { rows: 0, kinds: [], fields: [] };
+        return { runId, declaredRows: content.declaredRows, missingRows, skipped };
       },
       'save-settings': async (c) => {
         const errors = settingsErrors(c.settings);
         if (errors.length > 0) throw invalid(errors.join('\n'));
         return { settings: await ledger.saveSettings(c.settings) };
       },
-      cleanup: async (c) => {
-        if (!Number.isFinite(c.olderThanDays) || c.olderThanDays < 0) throw invalid('olderThanDays must be zero or more');
-        return { removed: await ledger.cleanup(clock.now() - c.olderThanDays * DAY_MS, c.onlyWithEmail) };
-      },
+      cleanup: async (c) => ledger.cleanupPlaces(cutoff(c.olderThanDays), c.onlyWithEmail, c.keepAnnotated !== false),
+      'cleanup-preview': async (c) => ledger.cleanupPreview(cutoff(c.olderThanDays), c.onlyWithEmail),
+      annotations: async (c) => ({ annotations: await ledger.annotationsOf(c.placeKeys) }),
+      annotate: async (c) => ({ updated: await ledger.annotate(c.placeKeys, c.edit, clock.now()) }),
+      'auto-backup': (c) => ledger.setAutoBackup(c.every),
+      'auto-backup-claim': async () => ({ token: await ledger.claimAutoBackup(crypto.randomUUID(), clock.now()) }),
+      'auto-backup-done': (c) => ledger.finishAutoBackup(c.token, c.saved, clock.now()),
       'delete-all': async () => {
         engine.haltAll();
         return { epoch: await ledger.clear(false) };
@@ -223,16 +240,27 @@ function readBackup(reader: BackupReader, text: string): BackupContent {
 export function restoreBatches(content: BackupContent): JobInput[] {
   const reviewsOf = new Map<string, ReviewDraft[]>();
   for (const r of content.reviews) reviewsOf.set(r.placeKey, [...(reviewsOf.get(r.placeKey) ?? []), r]);
+  const annotationOf = new Map<string, Annotation>((content.annotations ?? []).map((a) => [a.placeKey, a]));
   const batches: JobInput[] = [];
   for (let i = 0; i < content.places.length; i += RESTORE_BATCH) {
     const places = content.places.slice(i, i + RESTORE_BATCH);
     const reviews = places.flatMap((p) => reviewsOf.get(p.key) ?? []);
-    for (const p of places) reviewsOf.delete(p.key);
-    batches.push({ kind: 'restore-batch', places, reviews });
+    const annotations = places.flatMap((p) => {
+      const a = annotationOf.get(p.key);
+      return a === undefined ? [] : [a];
+    });
+    for (const p of places) {
+      reviewsOf.delete(p.key);
+      annotationOf.delete(p.key);
+    }
+    batches.push({ kind: 'restore-batch', places, reviews, ...(annotations.length > 0 ? { annotations } : {}) });
   }
-  // Reviews of places that are not in the backup can only attach to rows already in the ledger.
+  // Rows of places that are not in the backup can only attach to rows already in the ledger.
   const rest = [...reviewsOf.values()].flat();
-  if (rest.length > 0) batches.push({ kind: 'restore-batch', places: [], reviews: rest });
+  const restNotes = [...annotationOf.values()];
+  if (rest.length > 0 || restNotes.length > 0) {
+    batches.push({ kind: 'restore-batch', places: [], reviews: rest, ...(restNotes.length > 0 ? { annotations: restNotes } : {}) });
+  }
   return batches;
 }
 

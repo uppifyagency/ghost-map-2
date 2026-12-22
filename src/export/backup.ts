@@ -1,11 +1,17 @@
 // Backup file (JSON Lines) and its reader.
 //
-//   line 1   { format, formatVersion, createdAt, places, reviews }
-//   line 2…  { type: 'place', place } or { type: 'review', review }, epoch left out
+//   line 1   { format, formatVersion, createdAt, places, reviews, annotations }
+//   line 2…  { type: 'place', place }, { type: 'review', review } or { type: 'annotation', annotation }, epoch left out
 //
 // One record per line: a damaged line costs that record, not the file.
+//
+// Hand-written rows (0.3) are a new kind of line in format version 1, and the header counts them
+// apart. A reader from before 0.3 restores the places and reviews of such a file, finds nothing
+// missing, and skips the annotation lines without saying so: it rejects a line of unknown type.
+// This reader counts and names the rows and fields it does not know instead.
 import { sourceUrl } from '../email/contacts';
 import { parseFeatureId, parsePlaceKey, reviewId, runId } from '../contract/ids';
+import { CONTACT_STATUSES, type Annotation, type BackupSkipped } from '../contract/annotations';
 import type { AreaShape, LatLon, Place, PlaceFields, PlacePatch, Review, ReviewDraft, SearchStamp } from '../contract/model';
 import type { BackupContent, BackupReader } from '../contract/ports';
 import type { CommandError } from '../contract/protocol';
@@ -32,18 +38,20 @@ export class BackupError extends Error implements CommandError {
   readonly code: CommandError['code'] = 'invalid';
 }
 
-export function backupText(places: readonly Place[], reviews: readonly Review[], now: number): string {
+export function backupText(places: readonly Place[], reviews: readonly Review[], now: number, annotations: readonly Annotation[] = []): string {
   const header = {
     format: BACKUP_FORMAT,
     formatVersion: BACKUP_FORMAT_VERSION,
     createdAt: new Date(now).toISOString(),
     places: places.length,
     reviews: reviews.length,
+    annotations: annotations.length,
   };
   const lines = [
     JSON.stringify(header),
     ...places.map(({ epoch: _epoch, ...place }) => JSON.stringify({ type: 'place', place })),
     ...reviews.map(({ epoch: _epoch, ...review }) => JSON.stringify({ type: 'review', review })),
+    ...annotations.map((annotation) => JSON.stringify({ type: 'annotation', annotation })),
   ];
   return `${lines.join('\n')}\n`;
 }
@@ -150,6 +158,7 @@ export function parsePlacePatch(v: unknown): PlacePatch {
   const emailStatus = v['emailStatus'] === undefined ? null : parseEmailStatus(v['emailStatus']);
   const firstSeenAt = optionalTime(v['firstSeenAt']);
   const emailCheckedAt = optionalTime(v['emailCheckedAt']);
+  const reviewsGap = v['reviewsGap'] === true;
   return {
     ...(fields as Partial<PlaceFields>),
     key: branded(parsePlaceKey)(v['key']),
@@ -159,6 +168,7 @@ export function parsePlacePatch(v: unknown): PlacePatch {
     ...(emailStatus === null ? {} : { emailStatus }),
     ...(firstSeenAt === null ? {} : { firstSeenAt }),
     ...(emailCheckedAt === null ? {} : { emailCheckedAt }),
+    ...(reviewsGap ? { reviewsGap } : {}),
   };
 }
 
@@ -183,15 +193,76 @@ export const parseReviewDraft: Parser<ReviewDraft> = (v) => {
   return fetchedAt === null ? draft : { ...draft, fetchedAt };
 };
 
-const parseLine = (line: string): { type: 'place'; value: PlacePatch } | { type: 'review'; value: ReviewDraft } => {
+const tag: Parser<string> = (v) => {
+  const t = str(v).trim().replace(/\s+/g, ' ');
+  if (t === '') throw new ParseFail('empty tag');
+  return t;
+};
+
+export const parseAnnotation: Parser<Annotation> = (v) => {
+  const a = object({
+    placeKey: branded(parsePlaceKey),
+    status: nullable(oneOf(...CONTACT_STATUSES)),
+    note: str,
+    tags: arrayOf(tag),
+    editedAt: num,
+  })(v);
+  return { ...a, note: a.note.trim() };
+};
+
+/** The fields each record of this version writes or reads. Any other field is a newer version's. */
+const KNOWN_FIELDS = {
+  header: new Set(['format', 'formatVersion', 'createdAt', 'places', 'reviews', 'annotations']),
+  line: new Set(['type', 'place', 'review', 'annotation']),
+  place: new Set([
+    ...Object.keys(FIELD_PARSERS), 'key', 'epoch', 'source', 'firstSeenAt', 'updatedAt', 'stamp', 'emailContacts', 'emailStatus',
+    'emailCheckedAt', 'reviewsFetched', 'newestReviewId', 'reviewsGap',
+  ]),
+  review: new Set(['placeKey', 'reviewId', 'epoch', 'rating', 'text', 'language', 'publishedAt', 'editedAt', 'ownerReply', 'author', 'fetchedAt']),
+  annotation: new Set(['placeKey', 'status', 'note', 'tags', 'editedAt']),
+} as const;
+
+/** Unknown rows and fields as they turn up, each field named once. */
+class Skipped {
+  rows = 0;
+  private readonly kinds = new Set<string>();
+  private readonly fields = new Set<string>();
+  kind(type: string): void {
+    this.rows++;
+    this.kinds.add(type);
+  }
+  fieldsOf(where: keyof typeof KNOWN_FIELDS, v: unknown): void {
+    if (!isRecord(v)) return;
+    for (const k of Object.keys(v)) if (!KNOWN_FIELDS[where].has(k)) this.fields.add(`${where}.${k}`);
+  }
+  value(): BackupSkipped {
+    return { rows: this.rows, kinds: [...this.kinds].sort(), fields: [...this.fields].sort() };
+  }
+}
+
+type Line =
+  | { type: 'place'; value: PlacePatch }
+  | { type: 'review'; value: ReviewDraft }
+  | { type: 'annotation'; value: Annotation }
+  | { type: 'unknown'; kind: string };
+
+const parseLine = (line: string, skipped: Skipped): Line => {
   const v: unknown = JSON.parse(line);
   if (!isRecord(v)) throw new ParseFail('expected object');
-  if (v['type'] === 'place') return { type: 'place', value: parsePlacePatch(v['place']) };
-  if (v['type'] === 'review') return { type: 'review', value: parseReviewDraft(v['review']) };
+  const type = v['type'];
+  if (type === 'place' || type === 'review' || type === 'annotation') {
+    const value: Line = type === 'place'
+      ? { type, value: parsePlacePatch(v[type]) }
+      : type === 'review' ? { type, value: parseReviewDraft(v[type]) } : { type, value: parseAnnotation(v[type]) };
+    skipped.fieldsOf('line', v);
+    skipped.fieldsOf(type, v[type]);
+    return value;
+  }
+  if (typeof type === 'string' && type !== '') return { type: 'unknown', kind: type };
   throw new ParseFail('unknown line type');
 };
 
-function parseHeader(line: string): number {
+function parseHeader(line: string, skipped: Skipped): number {
   let v: unknown;
   try {
     v = JSON.parse(line);
@@ -211,11 +282,14 @@ function parseHeader(line: string): number {
       `Backup format v${version} comes from a newer Ghost Map 2. This build reads up to v${BACKUP_FORMAT_VERSION}. Update the extension first.`,
     );
   }
+  let rows: number;
   try {
-    return int(v['places']) + int(v['reviews']);
+    rows = int(v['places']) + int(v['reviews']) + (v['annotations'] === undefined ? 0 : int(v['annotations']));
   } catch {
     throw new BackupError('Damaged backup: missing row counts.');
   }
+  skipped.fieldsOf('header', v);
+  return rows;
 }
 
 export const backupReader: BackupReader = {
@@ -223,21 +297,35 @@ export const backupReader: BackupReader = {
     const lines = text.replace(/^﻿/, '').split(/\r?\n/);
     const first = lines.findIndex((l) => l.trim() !== '');
     if (first === -1) throw new BackupError('Not a Ghost Map 2 backup: the file is empty.');
-    const declaredRows = parseHeader(lines[first] ?? '');
+    const skipped = new Skipped();
+    const declaredRows = parseHeader(lines[first] ?? '', skipped);
     const places: PlacePatch[] = [];
     const reviews: ReviewDraft[] = [];
+    const annotations: Annotation[] = [];
     let rejected = 0;
     for (const line of lines.slice(first + 1)) {
       if (line.trim() === '') continue;
       try {
-        const parsed = parseLine(line);
-        if (parsed.type === 'place') places.push(parsed.value);
-        else reviews.push(parsed.value);
+        const parsed = parseLine(line, skipped);
+        switch (parsed.type) {
+          case 'place':
+            places.push(parsed.value);
+            break;
+          case 'review':
+            reviews.push(parsed.value);
+            break;
+          case 'annotation':
+            annotations.push(parsed.value);
+            break;
+          case 'unknown':
+            skipped.kind(parsed.kind);
+            break;
+        }
       } catch (e) {
         if (!(e instanceof ParseFail) && !(e instanceof SyntaxError)) throw e;
         rejected += 1;
       }
     }
-    return { declaredRows, places, reviews, rejected };
+    return { declaredRows, places, reviews, annotations, rejected, skipped: skipped.value() };
   },
 };

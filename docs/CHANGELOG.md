@@ -11,6 +11,7 @@
 - Exports, backups and restores have no 64 MB limit any more. An incomplete backup file says how many rows are missing, and a restore never replaces a newer website check.
 - **Analyze reviews** shows ratings, owner replies, the trend over time and common words for one business or for the filtered library, from reviews already downloaded.
 - **Find emails** reaches websites that answer only on `www.` and websites whose saved page is gone, keeps addresses read before a slow website runs out of time, and offers **Ask again** for websites that gave nothing.
+- An optional **Automatic backup**, daily or weekly. Backups and **Clean up** protect notes, statuses and tags, and a restore names anything a newer version wrote that it cannot read.
 
 ## 0.2.0
 
