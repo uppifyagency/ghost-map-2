@@ -9,6 +9,7 @@ import {
   runId,
   type AnnotationEdit,
   type PlaceKey,
+  type AreaConfig,
   type Command,
   type InsightScope,
   type Envelope,
@@ -61,6 +62,11 @@ const parseRunConfig: Parser<RunConfig> = (v) => {
     default:
       return fail('unknown run kind');
   }
+};
+
+const areaConfig: Parser<AreaConfig> = (v) => {
+  const config = parseRunConfig(v);
+  return config.kind === 'area' ? config : fail('expected an area search');
 };
 
 const settingsFields = object({
@@ -155,6 +161,12 @@ const COMMANDS: { readonly [T in Command['type']]: (v: Record<string, unknown>) 
   'delete-all': () => ({ type: 'delete-all' }),
   'factory-reset': () => ({ type: 'factory-reset' }),
   sightings: (v) => ({ type: 'sightings', epoch: parseEpoch(v['epoch']), runId: id(v['runId']), places: arrayOf(sighting)(v['places']) }),
+  'queue-search': (v) => ({ type: 'queue-search', config: parseRunConfig(v['config']) }),
+  'unqueue-search': (v) => ({ type: 'unqueue-search', id: nonEmpty(v['id']) }),
+  'save-search': (v) => ({ type: 'save-search', name: str(v['name']), config: areaConfig(v['config']), replace: bool(v['replace']) }),
+  'rename-search': (v) => ({ type: 'rename-search', id: nonEmpty(v['id']), name: str(v['name']) }),
+  'delete-search': (v) => ({ type: 'delete-search', id: nonEmpty(v['id']) }),
+  'save-csv-columns': (v) => ({ type: 'save-csv-columns', chosen: nullable(arrayOf(str))(v['chosen']) }),
 };
 
 const isCommandType = (t: unknown): t is Command['type'] => typeof t === 'string' && Object.hasOwn(COMMANDS, t);

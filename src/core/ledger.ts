@@ -2,6 +2,7 @@
 // transaction. Nothing outside this file writes to the database.
 import { outsideShape } from '../export/selection';
 import type { Cooldown } from './gate';
+import { areaCells } from './plan';
 import { sameSite, siteDomain } from './site-identity';
 import {
   AUTO_BACKUP_KEY,
@@ -30,6 +31,11 @@ import {
   type AnnotationEdit,
   type AutoBackup,
   type AutoBackupEvery,
+  type AreaConfig,
+  type CsvColumnChoice,
+  type QueueOutcome,
+  type QueuedSearch,
+  type SavedSearch,
   type AreaResults,
   type AreaShape,
   type CommandError,
@@ -864,6 +870,7 @@ export class Ledger {
         await log({ type: 'run-ended', runKind: run.config.kind, status });
       }
       if (status !== 'running') await req(tx.store('runs').put({ ...run, status, endedAt: status === 'done' ? c.now : null }));
+      if (status === 'done' && run.config.kind === 'area') await startNextQueued(tx, meta.epoch, seq, c.now);
       return { value: { tag: 'committed', seq, runStatus: status }, changed: true };
     });
   }
@@ -879,17 +886,7 @@ export class Ledger {
       const [places, jobs, settings] = needsRows
         ? await Promise.all([req<Place[]>(tx.store('places').getAll()), req<JobRow[]>(tx.store('jobs').getAll()), readSettings(tx)])
         : [[], [], await readSettings(tx)];
-      const inputs = plan({ places, jobs, settings });
-      const seq = meta.seq + 1;
-      const id = toRunId(`r${seq}`);
-      const empty = inputs.length === 0 && config.kind !== 'manual';
-      const run: Run = { id, epoch: meta.epoch, config, status: empty ? 'done' : 'running', createdAt: now, endedAt: empty ? now : null };
-      const row: RunRow = config.kind === 'area' ? { ...run, tracksObservations: true } : run;
-      await req(tx.store('runs').add(row));
-      for (const [i, input] of inputs.entries()) {
-        await req(tx.store('jobs').add(newJob(jobId(`${id}.${String(i).padStart(6, '0')}`), id, meta.epoch, input, now)));
-      }
-      if (empty) await activityWriter(tx, seq, meta.epoch, now)({ type: 'run-ended', runKind: config.kind, status: 'done' });
+      const id = await insertRun(tx, meta.epoch, meta.seq + 1, config, now, plan({ places, jobs, settings }));
       return { value: id, changed: true };
     });
   }
@@ -908,6 +905,7 @@ export class Ledger {
       if (action !== 'pause') await releaseLeases(tx, id, now);
       if (target === 'stopped') {
         await activityWriter(tx, meta.seq + 1, meta.epoch, now)({ type: 'run-ended', runKind: run.config.kind, status: target });
+        if (run.config.kind === 'area') await startNextQueued(tx, meta.epoch, meta.seq + 1, now);
       }
       return { value: target, changed: true };
     });
@@ -950,6 +948,7 @@ export class Ledger {
       if (resetSettings) stores.push('settings');
       for (const s of stores) await req(tx.store(s).clear());
       if (resetSettings) await req(tx.store('meta').delete(AUTO_BACKUP_KEY));
+      await req(tx.store('meta').delete(QUEUE_KEY));
       const next = toEpoch(meta.epoch + 1);
       return { value: next, changed: true, epoch: next };
     });
@@ -1117,6 +1116,88 @@ export class Ledger {
       return { value: settings, changed: true };
     });
   }
+
+  // ---- saved searches, the queue, the CSV columns ----------------------------
+
+  /** Saved searches by name, the queue in start order, and the column choice. */
+  plans(): Promise<{ saved: SavedSearch[]; queue: QueuedSearch[]; choice: CsvColumnChoice | null }> {
+    return this.run(['meta', 'settings'], 'readonly', async (tx) => {
+      const [saved, queue, choice] = await Promise.all([readSaved(tx), readQueue(tx), readChoice(tx)]);
+      return { saved: [...saved].sort((a, b) => a.name.localeCompare(b.name)), queue, choice };
+    });
+  }
+
+  /**
+   * Starts an area search, or queues it while another area search is running or paused, in one
+   * transaction: two starts at once cannot both run, and a queued search is never lost.
+   */
+  queueSearch(config: AreaConfig, now: number): Promise<QueueOutcome> {
+    return this.mutate<QueueOutcome>(['runs', 'jobs', 'activity'], async (tx, meta) => {
+      const seq = meta.seq + 1;
+      const queue = await readQueue(tx);
+      if (queue.length > 0 || (await activeArea(tx)) !== undefined) {
+        const id = `q${seq}`;
+        await writeQueue(tx, [...queue, { id, config, queuedAt: now }]);
+        return { value: { tag: 'queued', id, position: queue.length + 1 }, changed: true };
+      }
+      const runId = await insertRun(tx, meta.epoch, seq, config, now, areaCells(config));
+      return { value: { tag: 'started', runId }, changed: true };
+    });
+  }
+
+  unqueueSearch(id: string): Promise<boolean> {
+    return this.mutate([], async (tx) => {
+      const queue = await readQueue(tx);
+      const rest = queue.filter((q) => q.id !== id);
+      if (rest.length === queue.length) return { value: false, changed: false };
+      await writeQueue(tx, rest);
+      return { value: true, changed: true };
+    });
+  }
+
+  /** Saves under a name no other saved search has, ignoring case, or replaces the one that has it when asked. */
+  saveSearch(name: string, config: AreaConfig, replace: boolean, now: number): Promise<SavedSearch> {
+    return this.mutate(['settings'], async (tx, meta) => {
+      const saved = await readSaved(tx);
+      const twin = saved.find((s) => sameName(s.name, name));
+      if (twin !== undefined && !replace) throw nameTaken(twin.name);
+      const search: SavedSearch = { id: twin?.id ?? `s${meta.seq + 1}`, name, config, savedAt: now };
+      await writeSaved(tx, [...saved.filter((s) => s !== twin), search]);
+      return { value: search, changed: true };
+    });
+  }
+
+  renameSearch(id: string, name: string): Promise<SavedSearch> {
+    return this.mutate(['settings'], async (tx) => {
+      const saved = await readSaved(tx);
+      const found = saved.find((s) => s.id === id);
+      if (found === undefined) throw new LedgerRefusal({ code: 'not_found', message: 'That saved search is gone.' });
+      const twin = saved.find((s) => s.id !== id && sameName(s.name, name));
+      if (twin !== undefined) throw nameTaken(twin.name);
+      const renamed: SavedSearch = { ...found, name };
+      await writeSaved(tx, saved.map((s) => (s.id === id ? renamed : s)));
+      return { value: renamed, changed: true };
+    });
+  }
+
+  deleteSearch(id: string): Promise<boolean> {
+    return this.mutate(['settings'], async (tx) => {
+      const saved = await readSaved(tx);
+      const rest = saved.filter((s) => s.id !== id);
+      if (rest.length === saved.length) return { value: false, changed: false };
+      await writeSaved(tx, rest);
+      return { value: true, changed: true };
+    });
+  }
+
+  /** Null forgets the choice: the file goes back to every column. */
+  saveCsvColumns(choice: CsvColumnChoice | null): Promise<CsvColumnChoice | null> {
+    return this.mutate(['settings'], async (tx) => {
+      if (choice === null) await req(tx.store('settings').delete(COLUMNS_KEY));
+      else await req(tx.store('settings').put({ k: COLUMNS_KEY, value: choice }));
+      return { value: choice, changed: true };
+    });
+  }
 }
 
 // ---- helpers inside a transaction -------------------------------------------
@@ -1203,6 +1284,67 @@ async function readSettings(tx: Tx): Promise<Settings> {
   const row = await req<SettingsRow | undefined>(tx.store('settings').get('settings'));
   if (row === undefined) return DEFAULT_SETTINGS;
   return { ...row.value, uiLanguage: row.value.uiLanguage === 'it' ? 'it' : 'en', maps: { ...DEFAULT_MAPS_LOCALE, ...row.value.maps } };
+}
+
+/** The queue is state of the archive: "Delete all" empties it. Saved searches and columns are preferences. */
+const QUEUE_KEY = 'queue';
+const SAVED_KEY = 'saved-searches';
+const COLUMNS_KEY = 'csv-columns';
+
+async function readQueue(tx: Tx): Promise<QueuedSearch[]> {
+  const row = await req<{ readonly value: QueuedSearch[] } | undefined>(tx.store('meta').get(QUEUE_KEY));
+  return row?.value ?? [];
+}
+
+async function writeQueue(tx: Tx, queue: readonly QueuedSearch[]): Promise<void> {
+  if (queue.length === 0) await req(tx.store('meta').delete(QUEUE_KEY));
+  else await req(tx.store('meta').put({ k: QUEUE_KEY, value: queue }));
+}
+
+async function readSaved(tx: Tx): Promise<SavedSearch[]> {
+  const row = await req<{ readonly value: SavedSearch[] } | undefined>(tx.store('settings').get(SAVED_KEY));
+  return row?.value ?? [];
+}
+
+async function writeSaved(tx: Tx, saved: readonly SavedSearch[]): Promise<void> {
+  await req(tx.store('settings').put({ k: SAVED_KEY, value: saved }));
+}
+
+async function readChoice(tx: Tx): Promise<CsvColumnChoice | null> {
+  const row = await req<{ readonly value: CsvColumnChoice } | undefined>(tx.store('settings').get(COLUMNS_KEY));
+  return row?.value ?? null;
+}
+
+const sameName = (a: string, b: string): boolean => a.localeCompare(b, undefined, { sensitivity: 'accent' }) === 0;
+const nameTaken = (name: string): LedgerRefusal => new LedgerRefusal({ code: 'conflict', message: `A saved search is already called ${name}.` });
+
+async function activeArea(tx: Tx): Promise<Run | undefined> {
+  return (await req<Run[]>(tx.store('runs').getAll())).find((r) => r.config.kind === 'area' && ACTIVE_STATUSES.has(r.status));
+}
+
+/** Writes a run and its planned jobs. A run with nothing to do, other than manual, is done at once. */
+async function insertRun(tx: Tx, e: Epoch, seq: number, config: RunConfig, now: number, inputs: readonly JobInput[]): Promise<RunId> {
+  const id = toRunId(`r${seq}`);
+  const empty = inputs.length === 0 && config.kind !== 'manual';
+  const run: Run = { id, epoch: e, config, status: empty ? 'done' : 'running', createdAt: now, endedAt: empty ? now : null };
+  const row: RunRow = config.kind === 'area' ? { ...run, tracksObservations: true } : run;
+  await req(tx.store('runs').add(row));
+  for (const [i, input] of inputs.entries()) {
+    await req(tx.store('jobs').add(newJob(jobId(`${id}.${String(i).padStart(6, '0')}`), id, e, input, now)));
+  }
+  if (empty) await activityWriter(tx, seq, e, now)({ type: 'run-ended', runKind: config.kind, status: 'done' });
+  return id;
+}
+
+/**
+ * In the transaction that ends an area run: the first queued search becomes a run. The end and the
+ * start commit together, so a worker that dies in between starts it neither twice nor never.
+ */
+async function startNextQueued(tx: Tx, e: Epoch, seq: number, now: number): Promise<void> {
+  const [next, ...rest] = await readQueue(tx);
+  if (next === undefined || (await activeArea(tx)) !== undefined) return;
+  await writeQueue(tx, rest);
+  await insertRun(tx, e, seq, next.config, now, areaCells(next.config));
 }
 
 function refused(reason: 'epoch' | 'lease' | 'run'): { value: CommitResult; changed: false } {
