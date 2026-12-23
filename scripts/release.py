@@ -20,7 +20,7 @@ PRIVATE = re.compile(
     re.I,
 )
 PUBLIC = re.compile(
-    r"README\.md|\.gitignore|package(?:-lock)?\.json|tsconfig\.json|"
+    r"README\.md|LICENSE|\.gitignore|package(?:-lock)?\.json|tsconfig\.json|"
     r"\.github/workflows/(?:ci|release)\.yml|docs/[\w.-]+\.md|docs/assets/[\w-]+\.svg|"
     r"scripts/(?:build\.mjs|package\.mjs|manifest\.test\.mjs|(?:test_)?release\.py)|"
     r"src/(?:[\w-]+/)*[\w.-]+\.(?:tsx?|css)|src/export/AREA-RUN\.md|src/core/mutation-check\.py"
