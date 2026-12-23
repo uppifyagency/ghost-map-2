@@ -2,6 +2,7 @@
   "name": "ghost-map-2",
   "version": "0.2.0",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "description": "Chrome MV3 side panel extension: business leads and reviews from Google Maps, one durable job ledger.",
   "engines": {
