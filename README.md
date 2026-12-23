@@ -190,3 +190,7 @@ L’archivio risiede in IndexedDB nel profilo Chrome. Durante le ricerche l’es
 Il pannello invia un comando e si aggiorna leggendo un’istantanea del registro. Il worker prende in carico un lavoro e salva il risultato insieme allo stato del lavoro in una transazione. Prima del salvataggio controlla che la ricerca sia ancora attiva. Le richieste passano da **Gate**, che gestisce attese, scadenze e interruzioni.
 
 Per compilare dai sorgenti e provare l’estensione con dati di esempio, segui la [guida per sviluppatori](docs/DEVELOPMENT.md). Per le modifiche della versione 0.2.0 leggi il [registro delle novità](docs/CHANGELOG.md).
+
+## Licenza
+
+[MIT](LICENSE).
